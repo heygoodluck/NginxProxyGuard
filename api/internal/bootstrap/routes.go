@@ -205,12 +205,18 @@ func registerHealth(e *echo.Echo, c *Container) {
 			dbStatus = config.StatusError
 			isHealthy = false
 		}
+		// "local" means the in-process cache is serving because REDIS_URL is
+		// not set; a configured Redis that has not connected yet stays
+		// "connecting" even though the in-process cache covers for it.
 		cacheStatus := config.StatusDisabled
 		if c.Cache != nil {
-			if c.Cache.IsReady() {
+			switch {
+			case c.Cache.IsReady():
 				cacheStatus = config.StatusOK
-			} else {
+			case c.Cache.RedisConfigured():
 				cacheStatus = config.StatusConnecting
+			case c.Cache.Local() != nil:
+				cacheStatus = config.StatusLocal
 			}
 		}
 
@@ -390,6 +396,7 @@ func registerTokenProtectedRoutes(v1 *echo.Group, c *Container) {
 	registerTrafficRoutes(v1, c.Handlers.Traffic)
 	registerSystemLogRoutes(v1, c.Handlers.SystemLog)
 	registerSystemSettingsRoutes(v1, c.Handlers.SystemSettings)
+	registerErrorPageRoutes(v1, c.Handlers.ErrorPages)
 	registerRawLogReclaimRoutes(v1, c.Handlers.RawLogReclaim)
 	registerAuditLogRoutes(v1, c.Handlers.AuditLog)
 	registerChallengeConfigRoutes(v1, c.Handlers.Challenge)
@@ -618,6 +625,8 @@ func registerLogRoutes(v1 *echo.Group, h *handler.LogHandler) {
 	g.GET("/autocomplete/countries", echo.WrapHandler(http.HandlerFunc(h.GetDistinctCountries)), logsRead)
 	g.GET("/autocomplete/uris", echo.WrapHandler(http.HandlerFunc(h.GetDistinctURIs)), logsRead)
 	g.GET("/autocomplete/methods", echo.WrapHandler(http.HandlerFunc(h.GetDistinctMethods)), logsRead)
+	// After the static paths above; Echo matches those first either way.
+	g.GET("/:id", h.GetDetail, logsRead)
 }
 
 func registerLogFilterPresetRoutes(v1 *echo.Group, h *handler.LogFilterPresetHandler) {
@@ -1183,4 +1192,13 @@ func upstreamProbeURL(host *model.ProxyHost) string {
 func probeUpstreamFromNginx(forwardHost string) bool {
 	ip := net.ParseIP(model.NormalizeForwardHost(forwardHost))
 	return ip != nil && (ip.IsPrivate() || ip.To4() == nil)
+}
+
+// registerErrorPageRoutes: the operator's HTML for NPG's own error pages (#335).
+func registerErrorPageRoutes(v1 *echo.Group, h *handler.ErrorPageHandler) {
+	settingsRead := authMiddleware.RequireAPIPermission(model.PermissionSettingsRead)
+	settingsWrite := authMiddleware.RequireAPIPermission(model.PermissionSettingsWrite)
+	v1.GET("/settings/error-pages", h.List, settingsRead)
+	v1.PUT("/settings/error-pages/:status", h.Update, settingsWrite)
+	v1.DELETE("/settings/error-pages/:status", h.Reset, settingsWrite)
 }

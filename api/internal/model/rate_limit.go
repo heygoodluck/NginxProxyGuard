@@ -252,6 +252,9 @@ type GlobalFail2banConfig struct {
 	Action     string    `json:"action"`      // block, log, notify
 	CreatedAt  time.Time `json:"created_at"`
 	UpdatedAt  time.Time `json:"updated_at"`
+	// IgnorePrivateIPs keeps every jail, the per-host ones too, from banning
+	// private and link-local addresses (#384).
+	IgnorePrivateIPs bool `json:"ignore_private_ips"`
 }
 
 // UpdateGlobalFail2banRequest is a partial update of the singleton.
@@ -262,6 +265,8 @@ type UpdateGlobalFail2banRequest struct {
 	BanTime    *int    `json:"ban_time,omitempty"`
 	FailCodes  *string `json:"fail_codes,omitempty"`
 	Action     *string `json:"action,omitempty"`
+
+	IgnorePrivateIPs *bool `json:"ignore_private_ips,omitempty"`
 }
 
 // ValidateGlobalFail2banRequest applies the same rules as the per-host jail,
@@ -305,6 +310,24 @@ type BannedIP struct {
 	// only: the list fills them in when a GeoIP database is installed (#369).
 	CountryCode string `json:"country_code,omitempty"`
 	Country     string `json:"country,omitempty"`
+}
+
+// BannedIPTypes are the values GET /banned-ips accepts in ?type= (#394):
+// "auto" and "manual" by how the ban was made, the others by the kind of ban
+// its reason names. Empty or "all" lists every ban.
+var BannedIPTypes = []string{"auto", "manual", "waf", "fail2ban", "rate_limit", "bot"}
+
+// IsValidBannedIPType reports whether t is "", "all" or one of BannedIPTypes.
+func IsValidBannedIPType(t string) bool {
+	if t == "" || t == "all" {
+		return true
+	}
+	for _, v := range BannedIPTypes {
+		if t == v {
+			return true
+		}
+	}
+	return false
 }
 
 // BannedIPListResponse is the response for listing banned IPs

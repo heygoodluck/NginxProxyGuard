@@ -168,6 +168,9 @@ type LogCollector struct {
 	domainCacheMu   sync.RWMutex
 	domainCache     map[string]string // exact domain -> hostID
 	domainWildcards []wildcardHost    // "*.example.com" entries, longest suffix first
+
+	// Stream hosts by listener, "tcp:25565" (#392), refreshed with the map above.
+	streamHosts map[string][]streamListener
 	// Redirect-host domains, refreshed together with the proxy host map. The
 	// hostID field is unused for these — only membership matters.
 	redirectDomains   map[string]struct{}
@@ -486,6 +489,7 @@ func (c *LogCollector) refreshDomainCache(ctx context.Context) {
 	c.domainCacheMu.Lock()
 	c.domainCache = newCache
 	c.domainWildcards = newWildcards
+	c.streamHosts = streamListeners(hosts)
 	if newRedirects != nil {
 		c.redirectDomains = newRedirects
 		c.redirectWildcards = newRedirectWildcards
@@ -573,6 +577,7 @@ func (c *LogCollector) Start(ctx context.Context) {
 	//   - ModSec JSON: docker logs --follow stdout (containerLogFollower)
 	//   - error logs: docker logs --follow stderr (containerLogFollower)
 	go c.streamFileAccessLogs(ctx)
+	go c.streamFileStreamLogs(ctx)
 	go c.streamModSecLogs(ctx)
 	go c.streamErrorLogs(ctx)
 
@@ -873,6 +878,7 @@ func toCacheLogEntry(logReq model.CreateLogRequest) *cache.LogEntry {
 		UpstreamResponseTime: logReq.UpstreamResponseTime,
 		UpstreamAddr:         logReq.UpstreamAddr,
 		UpstreamStatus:       logReq.UpstreamStatus,
+		ServerPort:           logReq.ServerPort,
 		Severity:             string(logReq.Severity),
 		ErrorMessage:         logReq.ErrorMessage,
 		ProxyHostID:          logReq.ProxyHostID,
@@ -919,6 +925,7 @@ func fromCacheLogEntry(entry cache.LogEntry) model.CreateLogRequest {
 		UpstreamResponseTime: entry.UpstreamResponseTime,
 		UpstreamAddr:         entry.UpstreamAddr,
 		UpstreamStatus:       entry.UpstreamStatus,
+		ServerPort:           entry.ServerPort,
 		Severity:             model.LogSeverity(entry.Severity),
 		ErrorMessage:         entry.ErrorMessage,
 		ProxyHostID:          entry.ProxyHostID,
@@ -1195,14 +1202,28 @@ func (c *LogCollector) streamFileAccessLogs(ctx context.Context) {
 // follower as the ModSec stream; see container_log_follower.go.
 func (c *LogCollector) streamErrorLogs(ctx context.Context) {
 	newContainerLogFollower("error", c.nginxContainer, "stderr", func(line string, _ time.Time) {
-		// Skip startup messages and notices
-		if strings.Contains(line, "[notice]") || strings.Contains(line, "[warn]") {
+		if skipErrorLogLine(line) {
 			return
 		}
 		if logReq, err := c.parseErrorLog(line); err == nil {
 			c.addLog(*logReq)
 		}
 	}).run(ctx, c.stopCh)
+}
+
+// skipErrorLogLine reports an error log line that is not stored: startup
+// messages and notices, and ModSecurity's per-rule warnings.
+func skipErrorLogLine(line string) bool {
+	return strings.Contains(line, "[notice]") || strings.Contains(line, "[warn]") || modSecRuleWarning(line)
+}
+
+// modSecRuleWarning reports one of the lines ModSecurity writes per matched
+// rule when error_log_level is info or debug. Each repeats what the WAF
+// event's audit record already holds, the matched request value included, so
+// neither the error log nor the system log keeps them. 980170 is kept: it
+// holds only the anomaly scores, which it leaves out of the audit record.
+func modSecRuleWarning(line string) bool {
+	return strings.Contains(line, "ModSecurity: Warning.") && !strings.Contains(line, `[id "980170"]`)
 }
 
 // Manual log ingestion for API uploads

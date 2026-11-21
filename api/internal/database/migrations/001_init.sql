@@ -22,7 +22,7 @@ EXCEPTION WHEN duplicate_object THEN NULL;
 END $$;
 
 DO $$ BEGIN
-    CREATE TYPE public.log_type AS ENUM ('access', 'error', 'modsec');
+    CREATE TYPE public.log_type AS ENUM ('access', 'error', 'modsec', 'stream');
 EXCEPTION WHEN duplicate_object THEN NULL;
 END $$;
 
@@ -208,6 +208,15 @@ CREATE TABLE IF NOT EXISTS public.access_list_items (
     hostname character varying(253),
     CONSTRAINT access_list_items_directive_check CHECK (((directive)::text = ANY ((ARRAY['allow'::character varying, 'deny'::character varying])::text[]))),
     CONSTRAINT access_list_items_hostname_check CHECK (hostname IS NULL OR (directive = 'deny' AND address = 'all' AND hostname ~ '^[a-z0-9.-]{1,253}$'))
+);
+-- Basic auth accounts of an access list (#387). nginx reads the hashes from
+-- an htpasswd file the API writes; the hash is SHA-512 crypt.
+CREATE TABLE IF NOT EXISTS public.access_list_auth_users (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    access_list_id uuid NOT NULL,
+    username character varying(64) NOT NULL,
+    password_hash text NOT NULL,
+    created_at timestamp with time zone DEFAULT now()
 );
 CREATE TABLE IF NOT EXISTS public.access_lists (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
@@ -537,6 +546,15 @@ COMMENT ON COLUMN public.dns_providers.credentials IS 'Encrypted JSON containing
 -- ALTER (see the constraint section below), because this pg_dump-style file
 -- creates all tables first and only then adds PKs — dns_providers' PK does not
 -- exist yet at this point, so an inline FK would fail on a fresh install. (#154)
+-- Custom HTML for NPG's own error pages (#335). The API writes each to
+-- conf.d/includes/error_pages/<status>.html; nginx serves it in place of the
+-- built-in page, with scripts blocked.
+CREATE TABLE IF NOT EXISTS public.custom_error_pages (
+    status_code integer NOT NULL,
+    html text NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT custom_error_pages_status_code_check CHECK (status_code = ANY (ARRAY[403, 502, 503, 504]))
+);
 CREATE TABLE IF NOT EXISTS public.ddns_records (
     id uuid DEFAULT public.uuid_generate_v4() NOT NULL,
     hostname character varying(253) NOT NULL,
@@ -900,7 +918,8 @@ CREATE TABLE IF NOT EXISTS public.logs_partitioned (
     geo_org text,
     block_reason public.block_reason DEFAULT 'none'::public.block_reason,
     bot_category text,
-    exploit_rule character varying(50)
+    exploit_rule character varying(50),
+    server_port integer
 )
 PARTITION BY RANGE (created_at);
 COMMENT ON COLUMN public.logs_partitioned.exploit_rule IS 'Specific exploit block rule ID (e.g., SQLI-001, RFI-001, VCS-001)';
@@ -940,7 +959,8 @@ CREATE TABLE IF NOT EXISTS public.logs_p2025_12 (
     geo_org text,
     block_reason public.block_reason DEFAULT 'none'::public.block_reason,
     bot_category text,
-    exploit_rule character varying(50)
+    exploit_rule character varying(50),
+    server_port integer
 );
 CREATE TABLE IF NOT EXISTS public.logs_p2026_01 (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
@@ -978,7 +998,8 @@ CREATE TABLE IF NOT EXISTS public.logs_p2026_01 (
     geo_org text,
     block_reason public.block_reason DEFAULT 'none'::public.block_reason,
     bot_category text,
-    exploit_rule character varying(50)
+    exploit_rule character varying(50),
+    server_port integer
 );
 CREATE TABLE IF NOT EXISTS public.logs_p2026_02 (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
@@ -1016,7 +1037,8 @@ CREATE TABLE IF NOT EXISTS public.logs_p2026_02 (
     geo_org text,
     block_reason public.block_reason DEFAULT 'none'::public.block_reason,
     bot_category text,
-    exploit_rule character varying(50)
+    exploit_rule character varying(50),
+    server_port integer
 );
 CREATE TABLE IF NOT EXISTS public.logs_p2026_03 (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
@@ -1054,7 +1076,8 @@ CREATE TABLE IF NOT EXISTS public.logs_p2026_03 (
     geo_org text,
     block_reason public.block_reason DEFAULT 'none'::public.block_reason,
     bot_category text,
-    exploit_rule character varying(50)
+    exploit_rule character varying(50),
+    server_port integer
 );
 CREATE TABLE IF NOT EXISTS public.logs_p2026_04 (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
@@ -1092,7 +1115,8 @@ CREATE TABLE IF NOT EXISTS public.logs_p2026_04 (
     geo_org text,
     block_reason public.block_reason DEFAULT 'none'::public.block_reason,
     bot_category text,
-    exploit_rule character varying(50)
+    exploit_rule character varying(50),
+    server_port integer
 );
 CREATE TABLE IF NOT EXISTS public.logs_p2026_05 (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
@@ -1130,7 +1154,8 @@ CREATE TABLE IF NOT EXISTS public.logs_p2026_05 (
     geo_org text,
     block_reason public.block_reason DEFAULT 'none'::public.block_reason,
     bot_category text,
-    exploit_rule character varying(50)
+    exploit_rule character varying(50),
+    server_port integer
 );
 CREATE TABLE IF NOT EXISTS public.logs_p2026_06 (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
@@ -1168,7 +1193,8 @@ CREATE TABLE IF NOT EXISTS public.logs_p2026_06 (
     geo_org text,
     block_reason public.block_reason DEFAULT 'none'::public.block_reason,
     bot_category text,
-    exploit_rule character varying(50)
+    exploit_rule character varying(50),
+    server_port integer
 );
 CREATE TABLE IF NOT EXISTS public.logs_p2026_07 (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
@@ -1206,7 +1232,8 @@ CREATE TABLE IF NOT EXISTS public.logs_p2026_07 (
     geo_org text,
     block_reason public.block_reason DEFAULT 'none'::public.block_reason,
     bot_category text,
-    exploit_rule character varying(50)
+    exploit_rule character varying(50),
+    server_port integer
 );
 CREATE TABLE IF NOT EXISTS public.logs_p2026_08 (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
@@ -1244,7 +1271,8 @@ CREATE TABLE IF NOT EXISTS public.logs_p2026_08 (
     geo_org text,
     block_reason public.block_reason DEFAULT 'none'::public.block_reason,
     bot_category text,
-    exploit_rule character varying(50)
+    exploit_rule character varying(50),
+    server_port integer
 );
 CREATE TABLE IF NOT EXISTS public.logs_p2026_09 (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
@@ -1282,7 +1310,8 @@ CREATE TABLE IF NOT EXISTS public.logs_p2026_09 (
     geo_org text,
     block_reason public.block_reason DEFAULT 'none'::public.block_reason,
     bot_category text,
-    exploit_rule character varying(50)
+    exploit_rule character varying(50),
+    server_port integer
 );
 CREATE TABLE IF NOT EXISTS public.logs_p2026_10 (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
@@ -1320,7 +1349,8 @@ CREATE TABLE IF NOT EXISTS public.logs_p2026_10 (
     geo_org text,
     block_reason public.block_reason DEFAULT 'none'::public.block_reason,
     bot_category text,
-    exploit_rule character varying(50)
+    exploit_rule character varying(50),
+    server_port integer
 );
 CREATE TABLE IF NOT EXISTS public.logs_p2026_11 (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
@@ -1358,7 +1388,8 @@ CREATE TABLE IF NOT EXISTS public.logs_p2026_11 (
     geo_org text,
     block_reason public.block_reason DEFAULT 'none'::public.block_reason,
     bot_category text,
-    exploit_rule character varying(50)
+    exploit_rule character varying(50),
+    server_port integer
 );
 CREATE TABLE IF NOT EXISTS public.logs_p2026_12 (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
@@ -1396,7 +1427,8 @@ CREATE TABLE IF NOT EXISTS public.logs_p2026_12 (
     geo_org text,
     block_reason public.block_reason DEFAULT 'none'::public.block_reason,
     bot_category text,
-    exploit_rule character varying(50)
+    exploit_rule character varying(50),
+    server_port integer
 );
 CREATE TABLE IF NOT EXISTS public.logs_p2027_01 (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
@@ -1434,7 +1466,8 @@ CREATE TABLE IF NOT EXISTS public.logs_p2027_01 (
     geo_org text,
     block_reason public.block_reason DEFAULT 'none'::public.block_reason,
     bot_category text,
-    exploit_rule character varying(50)
+    exploit_rule character varying(50),
+    server_port integer
 );
 CREATE TABLE IF NOT EXISTS public.logs_p2027_02 (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
@@ -1472,7 +1505,8 @@ CREATE TABLE IF NOT EXISTS public.logs_p2027_02 (
     geo_org text,
     block_reason public.block_reason DEFAULT 'none'::public.block_reason,
     bot_category text,
-    exploit_rule character varying(50)
+    exploit_rule character varying(50),
+    server_port integer
 );
 CREATE TABLE IF NOT EXISTS public.logs_p2027_03 (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
@@ -1510,7 +1544,8 @@ CREATE TABLE IF NOT EXISTS public.logs_p2027_03 (
     geo_org text,
     block_reason public.block_reason DEFAULT 'none'::public.block_reason,
     bot_category text,
-    exploit_rule character varying(50)
+    exploit_rule character varying(50),
+    server_port integer
 );
 CREATE TABLE IF NOT EXISTS public.logs_p2027_04 (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
@@ -1548,7 +1583,8 @@ CREATE TABLE IF NOT EXISTS public.logs_p2027_04 (
     geo_org text,
     block_reason public.block_reason DEFAULT 'none'::public.block_reason,
     bot_category text,
-    exploit_rule character varying(50)
+    exploit_rule character varying(50),
+    server_port integer
 );
 CREATE TABLE IF NOT EXISTS public.logs_p2027_05 (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
@@ -1586,7 +1622,8 @@ CREATE TABLE IF NOT EXISTS public.logs_p2027_05 (
     geo_org text,
     block_reason public.block_reason DEFAULT 'none'::public.block_reason,
     bot_category text,
-    exploit_rule character varying(50)
+    exploit_rule character varying(50),
+    server_port integer
 );
 CREATE TABLE IF NOT EXISTS public.logs_p2027_06 (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
@@ -1624,7 +1661,8 @@ CREATE TABLE IF NOT EXISTS public.logs_p2027_06 (
     geo_org text,
     block_reason public.block_reason DEFAULT 'none'::public.block_reason,
     bot_category text,
-    exploit_rule character varying(50)
+    exploit_rule character varying(50),
+    server_port integer
 );
 CREATE TABLE IF NOT EXISTS public.logs_p2027_07 (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
@@ -1662,7 +1700,8 @@ CREATE TABLE IF NOT EXISTS public.logs_p2027_07 (
     geo_org text,
     block_reason public.block_reason DEFAULT 'none'::public.block_reason,
     bot_category text,
-    exploit_rule character varying(50)
+    exploit_rule character varying(50),
+    server_port integer
 );
 CREATE TABLE IF NOT EXISTS public.logs_p2027_08 (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
@@ -1700,7 +1739,8 @@ CREATE TABLE IF NOT EXISTS public.logs_p2027_08 (
     geo_org text,
     block_reason public.block_reason DEFAULT 'none'::public.block_reason,
     bot_category text,
-    exploit_rule character varying(50)
+    exploit_rule character varying(50),
+    server_port integer
 );
 CREATE TABLE IF NOT EXISTS public.logs_p2027_09 (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
@@ -1738,7 +1778,8 @@ CREATE TABLE IF NOT EXISTS public.logs_p2027_09 (
     geo_org text,
     block_reason public.block_reason DEFAULT 'none'::public.block_reason,
     bot_category text,
-    exploit_rule character varying(50)
+    exploit_rule character varying(50),
+    server_port integer
 );
 CREATE TABLE IF NOT EXISTS public.logs_p2027_10 (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
@@ -1776,7 +1817,8 @@ CREATE TABLE IF NOT EXISTS public.logs_p2027_10 (
     geo_org text,
     block_reason public.block_reason DEFAULT 'none'::public.block_reason,
     bot_category text,
-    exploit_rule character varying(50)
+    exploit_rule character varying(50),
+    server_port integer
 );
 CREATE TABLE IF NOT EXISTS public.logs_p2027_11 (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
@@ -1814,7 +1856,8 @@ CREATE TABLE IF NOT EXISTS public.logs_p2027_11 (
     geo_org text,
     block_reason public.block_reason DEFAULT 'none'::public.block_reason,
     bot_category text,
-    exploit_rule character varying(50)
+    exploit_rule character varying(50),
+    server_port integer
 );
 CREATE TABLE IF NOT EXISTS public.logs_p2027_12 (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
@@ -1852,7 +1895,8 @@ CREATE TABLE IF NOT EXISTS public.logs_p2027_12 (
     geo_org text,
     block_reason public.block_reason DEFAULT 'none'::public.block_reason,
     bot_category text,
-    exploit_rule character varying(50)
+    exploit_rule character varying(50),
+    server_port integer
 );
 CREATE TABLE IF NOT EXISTS public.logs_p_default (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
@@ -1890,7 +1934,8 @@ CREATE TABLE IF NOT EXISTS public.logs_p_default (
     geo_org text,
     block_reason public.block_reason DEFAULT 'none'::public.block_reason,
     bot_category text,
-    exploit_rule character varying(50)
+    exploit_rule character varying(50),
+    server_port integer
 );
 CREATE OR REPLACE VIEW public.logs_unified AS
  SELECT logs.id,
@@ -2098,6 +2143,7 @@ CREATE TABLE IF NOT EXISTS public.global_fail2ban (
     ban_time integer DEFAULT 3600 NOT NULL,
     fail_codes character varying(100) DEFAULT '400,444'::character varying NOT NULL,
     action character varying(20) DEFAULT 'log'::character varying NOT NULL,
+    ignore_private_ips boolean DEFAULT false NOT NULL,
     created_at timestamp with time zone DEFAULT now(),
     updated_at timestamp with time zone DEFAULT now()
 );
@@ -2813,6 +2859,8 @@ DO $$ BEGIN ALTER TABLE ONLY public.dashboard_stats_hourly_partitioned ATTACH PA
 DO $$ BEGIN ALTER TABLE ONLY public.dashboard_stats_hourly_partitioned ATTACH PARTITION public.stats_hourly_p_default DEFAULT; EXCEPTION WHEN OTHERS THEN NULL; END $$;
 ALTER TABLE ONLY public.access_list_items
     ADD CONSTRAINT access_list_items_pkey PRIMARY KEY (id);
+ALTER TABLE ONLY public.access_list_auth_users
+    ADD CONSTRAINT access_list_auth_users_pkey PRIMARY KEY (id);
 ALTER TABLE ONLY public.access_lists
     ADD CONSTRAINT access_lists_pkey PRIMARY KEY (id);
 ALTER TABLE ONLY public.auth_providers
@@ -2865,6 +2913,8 @@ ALTER TABLE ONLY public.dns_providers
     ADD CONSTRAINT dns_providers_pkey PRIMARY KEY (id);
 ALTER TABLE ONLY public.ddns_records
     ADD CONSTRAINT ddns_records_pkey PRIMARY KEY (id);
+ALTER TABLE ONLY public.custom_error_pages
+    ADD CONSTRAINT custom_error_pages_pkey PRIMARY KEY (status_code);
 ALTER TABLE ONLY public.exploit_block_rules
     ADD CONSTRAINT exploit_block_rules_pkey PRIMARY KEY (id);
 ALTER TABLE ONLY public.fail2ban_configs
@@ -3058,6 +3108,7 @@ ALTER TABLE ONLY public.waf_rule_snapshots
     ADD CONSTRAINT waf_rule_snapshots_pkey PRIMARY KEY (id);
 CREATE INDEX IF NOT EXISTS idx_access_list_items_hostname ON public.access_list_items USING btree (hostname) WHERE (hostname IS NOT NULL);
 CREATE INDEX IF NOT EXISTS idx_access_list_items_list_id ON public.access_list_items USING btree (access_list_id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_access_list_auth_users_list_username ON public.access_list_auth_users USING btree (access_list_id, username);
 CREATE INDEX IF NOT EXISTS idx_api_token_usage_created_at ON public.api_token_usage USING btree (created_at);
 CREATE INDEX IF NOT EXISTS idx_api_token_usage_token_id ON public.api_token_usage USING btree (token_id);
 CREATE INDEX IF NOT EXISTS idx_api_tokens_is_active ON public.api_tokens USING btree (is_active) WHERE (is_active = true);
@@ -3532,6 +3583,8 @@ CREATE TRIGGER update_proxy_hosts_updated_at BEFORE UPDATE ON public.proxy_hosts
 CREATE TRIGGER update_uri_blocks_updated_at BEFORE UPDATE ON public.uri_blocks FOR EACH ROW EXECUTE FUNCTION public.update_updated_at_column();
 ALTER TABLE ONLY public.access_list_items
     ADD CONSTRAINT access_list_items_access_list_id_fkey FOREIGN KEY (access_list_id) REFERENCES public.access_lists(id) ON DELETE CASCADE;
+ALTER TABLE ONLY public.access_list_auth_users
+    ADD CONSTRAINT access_list_auth_users_access_list_id_fkey FOREIGN KEY (access_list_id) REFERENCES public.access_lists(id) ON DELETE CASCADE;
 ALTER TABLE ONLY public.api_token_usage
     ADD CONSTRAINT api_token_usage_token_id_fkey FOREIGN KEY (token_id) REFERENCES public.api_tokens(id) ON DELETE CASCADE;
 ALTER TABLE ONLY public.api_tokens
@@ -4880,3 +4933,33 @@ CREATE TABLE IF NOT EXISTS public.proxy_host_log_rules (
     CONSTRAINT proxy_host_log_rules_pkey PRIMARY KEY (proxy_host_id),
     CONSTRAINT proxy_host_log_rules_proxy_host_id_fkey FOREIGN KEY (proxy_host_id) REFERENCES public.proxy_hosts(id) ON DELETE CASCADE
 );
+
+-- Fail2ban leaves private and link-local addresses alone when this is on (#384).
+-- Read by every jail, the per-host ones included.
+ALTER TABLE public.global_fail2ban ADD COLUMN IF NOT EXISTS ignore_private_ips boolean DEFAULT false NOT NULL;
+
+-- The port a request arrived on ($server_port), shown in the log detail (#389).
+ALTER TABLE public.logs_partitioned ADD COLUMN IF NOT EXISTS server_port integer;
+
+-- CRS 941310 off by default — DOCUMENTATION ONLY.
+-- The rule looks for the bytes 0xBC and 0xBE (a US-ASCII trick only old Internet Explorer
+-- fell for), which sit inside most non-English UTF-8 characters, so a post with an HTML
+-- closing tag and Korean, CJK, Cyrillic or German text trips it. It starts out as a global
+-- WAF rule exclusion the settings page lists and can re-enable, added once and recorded as
+-- 'crs_941310_default_off_v1' so a rule turned back on stays on. upgrades run on a fresh
+-- install too, so this file does not insert the row itself.
+-- Executable copy lives in database/migration.go `upgrades`.
+--   DO $$
+--   BEGIN
+--       IF EXISTS (SELECT 1 FROM schema_migrations WHERE version = 'crs_941310_default_off_v1') THEN
+--           RETURN;
+--       END IF;
+--       INSERT INTO public.global_waf_rule_exclusions (rule_id, rule_category, rule_description, reason, disabled_by)
+--       VALUES ('941310', 'XSS', 'US-ASCII Malformed Encoding XSS Filter',
+--               'Off by default: non-English UTF-8 text next to an HTML tag trips it. Turn it back on here if you need it.', 'system')
+--       ON CONFLICT (rule_id) DO NOTHING;
+--       INSERT INTO schema_migrations (version) VALUES ('crs_941310_default_off_v1') ON CONFLICT DO NOTHING;
+--   END $$;
+
+-- One TCP/UDP connection of a stream host, read from stream_raw.log (#392).
+ALTER TYPE public.log_type ADD VALUE IF NOT EXISTS 'stream';

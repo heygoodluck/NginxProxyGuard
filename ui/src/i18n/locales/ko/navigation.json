@@ -71,6 +71,7 @@
       "wafEvents": "WAF 이벤트",
       "botFilter": "봇 필터",
       "exploitBlocks": "Exploit 차단",
+      "stream": "스트림",
       "error": "에러 로그",
       "system": "시스템 로그",
       "audit": "관리자 감사",
@@ -99,7 +100,8 @@
       "sso": "SSO",
       "notifications": "알림",
       "trustedProxies": "신뢰 프록시",
-      "dnsEntries": "도메인 항목(DDNS)"
+      "dnsEntries": "도메인 항목(DDNS)",
+      "errorPages": "에러 페이지"
     }
   },
   "loading": "로딩 중...",

@@ -49,7 +49,7 @@
 **Robust Security, Easy Management** - Reduced Nginx complexity, maximized security
 
 ### 🔒 SSL Automation
-Let's Encrypt integration with automatic renewal. Supports wildcard certificates via DNS-01 challenge. Multiple DNS providers supported: **Cloudflare**, **AWS Route 53**, **DuckDNS**, **Dynu**, **IONOS**.
+Let's Encrypt integration with automatic renewal. Supports wildcard certificates via DNS-01 challenge. Multiple DNS providers supported: **Cloudflare**, **AWS Route 53**, **DuckDNS**, **Dynu**, **IONOS**, **OVHcloud**.
 
 Route 53 can work without an access key pair: turn on **Use AWS default credentials** in the DNS provider and the AWS default credential chain authenticates — an EC2 instance role, an ECS task role, or `AWS_*` environment variables on the `api` container. The API container runs on a bridge network, so on EC2 the instance metadata service must allow a second hop: IMDSv2 with `HttpPutResponseHopLimit` of 2 (`aws ec2 modify-instance-metadata-options --instance-id <id> --http-tokens required --http-put-response-hop-limit 2`).
 
@@ -127,7 +127,9 @@ Global proxy request/response buffering settings for fine-tuned performance. Use
 Actionable error guides for proxy host configuration failures. Clickable error badges with detailed troubleshooting. Auto-disable broken configs on Nginx startup.
 
 ### 🌐 Dynamic DNS (v2.21.0, integrated v2.23.0)
-Built-in DDNS keeps your domains pointed at your home server as your public IP changes (Cloudflare / DuckDNS / Dynu). Enable per proxy host with one toggle — the host's domains become managed DDNS records that auto-sync on domain changes and are cleaned up when the host is deleted. Bulk-enable existing hosts, and configure the refresh interval from the DDNS settings.
+Built-in DDNS keeps your domains pointed at your home server as your public IP changes (Cloudflare / DuckDNS / Dynu / Infomaniak). Enable per proxy host with one toggle — the host's domains become managed DDNS records that auto-sync on domain changes and are cleaned up when the host is deleted. Bulk-enable existing hosts, and configure the refresh interval from the DDNS settings.
+
+For Infomaniak, first create each hostname under **Dynamic DNS** in the [Infomaniak Manager](https://www.infomaniak.com/en/support/faq/2357/manage-a-dynamic-ip-with-infomaniak-dyndns). Add an **Infomaniak (DynDNS)** provider under **Certificates > DNS Providers** using the dedicated DynDNS username and password (not a Manager login or API token), then select it for a DDNS record or proxy host. This updates existing IPv4/A records only; it does not create or delete remote records, set their TTL, or support DNS-01 certificates. The connection test checks credential format; use DDNS **Sync** to verify the update.
 
 ### 🔐 ForwardAuth (v2.27.0)
 Put **Authelia**, **Authentik**, or a custom `auth_request` provider in front of a proxy host, with per-host bypass paths. (A host uses either ForwardAuth or the geo/bot challenge, not both.)
@@ -165,7 +167,7 @@ Also since June: saved log filter presets (v2.33.0), a per-IP activity view for 
 |------------|---------|
 | **Nginx 1.30.4** | High-performance HTTP and stream reverse proxy core with HTTP/3 & QUIC support |
 | **TimescaleDB (PostgreSQL 17)** | Time-series-optimized database with automatic log compression |
-| **Valkey 9** | Redis-compatible high-speed caching and session management (optional) |
+| **Valkey 9** | Redis-compatible high-speed caching and session management (optional — without it the API caches in its own bounded memory) |
 | **Go 1.26 (Echo v4)** | Backend API with efficient resource management and concurrency |
 | **React 19 & TypeScript 6** | Type-safe, component-based modern UI (Vite 8 + Tailwind 4) |
 | **ModSecurity v3.0.15** | Web Application Firewall with OWASP Core Rule Set v4.26.0 |
@@ -257,6 +259,10 @@ All versions are fully backward compatible. No manual migration needed — datab
 
 > **Compose-level options** (port overrides, API/login rate limits, `TRUSTED_PROXY_CIDR`, container log caps, capability drops) only reach installs whose `docker-compose.yml` is refreshed — pulling images alone keeps your old compose file. Compare yours with the current [docker-compose.yml](./docker-compose.yml) after upgrading. See the [latest releases](https://github.com/svrforum/NginxProxyGuard/releases) and [Key Features](#-key-features) for what changed.
 
+### Coming from Nginx Proxy Manager
+
+[npm-to-npg](https://github.com/Aerya/npm-to-npg) is an interactive script that copies hosts from Nginx Proxy Manager into NPG through both APIs. It is a community tool, maintained in its own repository; its README lists what it copies and what it skips.
+
 ---
 
 ## 📚 API Documentation
@@ -306,8 +312,10 @@ The raw OpenAPI 3.0 spec is at `https://localhost:81/api/docs/swagger.yaml`.
 | `UI_PORT` | Admin panel host port | `81` |
 | `NGINX_HTTP_PORT` / `NGINX_HTTPS_PORT` | nginx listen ports (host network mode; change when 80/443 are already taken, e.g. Synology DSM) | `80` / `443` |
 | `API_HOST_PORT` | Loopback host port nginx uses to reach the API (must not collide with another service) | `9080` |
-| `API_RATE_LIMIT_PER_MINUTE` | Per-IP API request budget per minute; `0` = off; needs Valkey | `600` |
-| `AUTH_RATE_LIMIT_PER_MINUTE` | Separate per-IP budget for the login endpoints; `0` = off; needs Valkey | `100` |
+| `API_RATE_LIMIT_PER_MINUTE` | Per-IP API request budget per minute; `0` = off; counted in Valkey, or in the API's memory without it | `600` |
+| `AUTH_RATE_LIMIT_PER_MINUTE` | Separate per-IP budget for the login endpoints; `0` = off; counted like the one above | `100` |
+| `REDIS_URL` | Valkey/Redis the API caches in. Set it empty to run without Valkey: caches and rate-limit counters then live in the API process (one API container, as NPG runs) | `redis://valkey:6379/0` |
+| `NPG_LOCAL_CACHE_MAX_MB` | Ceiling of that in-process cache, used whenever Valkey is not connected; unset = 1/32 of the API's memory limit (cgroup, `GOMEMLIMIT` or RAM, whichever is smallest) kept within 4–64 MiB; `0` = off | auto |
 | `TRUSTED_PROXY_CIDR` | Comma-separated CIDRs the API trusts as `X-Forwarded-For` hops; unset = trust loopback/link-local/private ranges | (unset) |
 
 ---

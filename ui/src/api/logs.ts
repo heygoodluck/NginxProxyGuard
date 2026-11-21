@@ -1,4 +1,4 @@
-import type { LogListResponse, LogStats, LogSettings, LogFilter, CountryStat, HostLogRules, HostLogRulesEntry } from '../types/log';
+import type { LogListResponse, LogDetail, LogStats, LogSettings, LogFilter, CountryStat, HostLogRules, HostLogRulesEntry } from '../types/log';
 import { getAuthHeaders } from './auth';
 import { apiGet, apiPut, handleSessionExpired } from './client';
 
@@ -97,6 +97,7 @@ export async function fetchLogs(
   perPage = 50,
   filter?: LogFilter,
   cursor?: string,
+  asOf?: string,
 ): Promise<LogListResponse> {
   const params = new URLSearchParams({
     page: page.toString(),
@@ -106,14 +107,32 @@ export async function fetchLogs(
   if (filter) {
     buildFilterParams(filter, params);
   }
+  // Without sort_by the server lists in insert order, which trails the
+  // requests by seconds; the time sort is request order (#373).
+  if (!params.has('sort_by')) {
+    params.set('sort_by', 'timestamp');
+  }
   if (cursor) {
     params.set('cursor', cursor);
+  }
+  if (asOf) {
+    params.set('as_of', asOf);
   }
 
   const res = await fetch(`${API_BASE}/logs?${params}`, {
     headers: getAuthHeaders(),
   });
   return handleResponse<LogListResponse>(res);
+}
+
+// The columns the list leaves out, for one row (#389). createdAt is the row's
+// created_at as the list returned it; the server needs it to find the row.
+export async function fetchLogDetail(id: string, createdAt: string): Promise<LogDetail> {
+  const params = new URLSearchParams({ created_at: createdAt });
+  const res = await fetch(`${API_BASE}/logs/${encodeURIComponent(id)}?${params}`, {
+    headers: getAuthHeaders(),
+  });
+  return handleResponse<LogDetail>(res);
 }
 
 export async function fetchLogStats(filter?: LogFilter): Promise<LogStats> {

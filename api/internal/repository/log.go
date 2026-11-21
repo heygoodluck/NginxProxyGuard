@@ -110,7 +110,7 @@ func (r *LogRepository) Create(ctx context.Context, req *model.CreateLogRequest)
 			severity, error_message,
 			rule_id, rule_message, rule_severity, rule_data, attack_type, action_taken,
 			block_reason, bot_category, exploit_rule,
-			proxy_host_id, raw_log
+			proxy_host_id, raw_log, server_port
 		) VALUES (
 			$1, $2, NULLIF($3, ''), NULLIF($4, '')::inet,
 			NULLIF($5, ''), NULLIF($6, ''), NULLIF($7, ''), NULLIF($8, ''), NULLIF($9, ''),
@@ -121,7 +121,7 @@ func (r *LogRepository) Create(ctx context.Context, req *model.CreateLogRequest)
 			NULLIF($22, '')::log_severity, NULLIF($23, ''),
 			NULLIF($24::bigint, 0), NULLIF($25, ''), NULLIF($26, ''), NULLIF($27, ''), NULLIF($28, ''), NULLIF($29, ''),
 			COALESCE(NULLIF($30, '')::block_reason, 'none'), NULLIF($31, ''), NULLIF($32, ''),
-			NULLIF($33, '')::uuid, NULLIF($34, '')
+			NULLIF($33, '')::uuid, NULLIF($34, ''), NULLIF($35, 0)
 		)
 		RETURNING id, log_type, timestamp, host, client_ip,
 			geo_country, geo_country_code, geo_city, geo_asn, geo_org,
@@ -132,7 +132,7 @@ func (r *LogRepository) Create(ctx context.Context, req *model.CreateLogRequest)
 			severity, error_message,
 			rule_id, rule_message, rule_severity, rule_data, attack_type, action_taken,
 			block_reason, bot_category, exploit_rule,
-			proxy_host_id, raw_log, created_at
+			proxy_host_id, raw_log, created_at, server_port
 	`
 
 	timestamp := req.Timestamp
@@ -156,6 +156,7 @@ func (r *LogRepository) Create(ctx context.Context, req *model.CreateLogRequest)
 	var ruleMessage, ruleSeverity, ruleData, attackType, actionTaken sql.NullString
 	var blockReason, botCategory, exploitRule sql.NullString
 	var proxyHostID, rawLog sql.NullString
+	var serverPort sql.NullInt32
 
 	err := r.db.QueryRowContext(ctx, query,
 		req.LogType, timestamp, req.Host, req.ClientIP,
@@ -168,6 +169,7 @@ func (r *LogRepository) Create(ctx context.Context, req *model.CreateLogRequest)
 		req.RuleID, req.RuleMessage, req.RuleSeverity, req.RuleData, req.AttackType, req.ActionTaken,
 		req.BlockReason, req.BotCategory, req.ExploitRule,
 		req.ProxyHostID, req.RawLog,
+		req.ServerPort,
 	).Scan(
 		&log.ID, &log.LogType, &log.Timestamp, &host, &clientIP,
 		&geoCountry, &geoCountryCode, &geoCity, &geoASN, &geoOrg,
@@ -178,7 +180,7 @@ func (r *LogRepository) Create(ctx context.Context, req *model.CreateLogRequest)
 		&severity, &errorMessage,
 		&ruleID, &ruleMessage, &ruleSeverity, &ruleData, &attackType, &actionTaken,
 		&blockReason, &botCategory, &exploitRule,
-		&proxyHostID, &rawLog, &log.CreatedAt,
+		&proxyHostID, &rawLog, &log.CreatedAt, &serverPort,
 	)
 
 	if err != nil {
@@ -288,6 +290,10 @@ func (r *LogRepository) Create(ctx context.Context, req *model.CreateLogRequest)
 	if rawLog.Valid {
 		log.RawLog = &rawLog.String
 	}
+	if serverPort.Valid {
+		port := int(serverPort.Int32)
+		log.ServerPort = &port
+	}
 
 	return &log, nil
 }
@@ -359,10 +365,44 @@ func (r *LogRepository) CreateBatch(ctx context.Context, logs []model.CreateLogR
 // NextCursor is empty when there are no further rows or when the request used
 // a custom (non-default) sort order (the encoded cursor only carries
 // created_at+id; switching sort key would silently return the wrong rows).
+//
+// AsOf is set for the time sort: the moment its pages are pinned to
+// (model.LogFilter.AsOf).
 type ListResult struct {
 	Logs       []model.Log
 	Total      int
 	NextCursor string
+	AsOf       *time.Time
+}
+
+// requestTimeOrder returns the ORDER BY of the time sort (sort_by=timestamp)
+// and a created_at window to read it from, given the list's WHERE clause and
+// the placeholder of how many rows the page reaches (offset + rows fetched).
+//
+// Rows are stored in insert order, and a row can trail its request by
+// seconds: nginx holds each worker's lines for up to 5 s (flush=5s), the
+// collector stores a batch a second, and rows of one batch share created_at,
+// ordered among themselves by a random id (#373). timestamp has no index, so
+// ordering by it outright sorts the whole time window. Instead the window is
+// bounded by the first rows in created_at order, which the created_at index
+// reads cheaply.
+//
+// Newest first, the key is the request time, or the insert time when that is
+// earlier (a skewed clock), so no row's key is later than its created_at. A
+// row created before the least key of the first rows ranks after all of them
+// and cannot be on the page. Oldest first, a row's key is at least its
+// created_at less a minute, so a row created over a minute after the greatest
+// key of the first rows ranks after them. A row stored more than a minute after
+// its request is placed, oldest first, a minute before it was stored.
+func requestTimeOrder(where string, asc bool, reachArg int) (window, orderBy string) {
+	if asc {
+		key := "GREATEST(timestamp, created_at - interval '1 minute')"
+		return fmt.Sprintf(`created_at <= (SELECT max(%s) FROM (SELECT timestamp, created_at FROM logs_partitioned %s ORDER BY created_at ASC, id ASC LIMIT $%d) w) + interval '1 minute'`, key, where, reachArg),
+			key + " ASC, created_at ASC, id ASC"
+	}
+	key := "LEAST(timestamp, created_at)"
+	return fmt.Sprintf(`created_at >= (SELECT min(%s) FROM (SELECT timestamp, created_at FROM logs_partitioned %s ORDER BY created_at DESC, id DESC LIMIT $%d) w)`, key, where, reachArg),
+		key + " DESC, created_at DESC, id DESC"
 }
 
 func (r *LogRepository) List(ctx context.Context, filter *model.LogFilter, page, perPage int) (*ListResult, error) {
@@ -377,18 +417,11 @@ func (r *LogRepository) List(ctx context.Context, filter *model.LogFilter, page,
 	}
 	offset := (page - 1) * perPage
 
-	// The time sort (sort_by=timestamp) is served by the created_at ordering.
-	// created_at is the insert time, seconds after the request's timestamp, so
-	// only rows from the same moment can change places; ordering by timestamp
-	// itself sorted the whole window (7 s on a 3M-row day) and needed an index
-	// of its own on every chunk, which is no longer built. Mapped on a copy:
-	// the caller's filter is left as it came.
+	// The time sort (sort_by=timestamp) orders by request time, read through a
+	// window of created_at (requestTimeOrder); the default order is created_at.
 	sortBy := ""
 	if filter != nil && filter.SortBy != nil {
 		sortBy = *filter.SortBy
-	}
-	if sortBy == "timestamp" {
-		sortBy = "created_at"
 	}
 
 	// Cursor mode is only safe for the default sort. Custom SortBy still
@@ -719,10 +752,11 @@ func (r *LogRepository) List(ctx context.Context, filter *model.LogFilter, page,
 	// ChunkAppend walk chunks newest-first and stop at LIMIT, instead of scanning
 	// and sorting the entire time window (which ORDER BY timestamp forces, since
 	// timestamp is not the partition key and has no covering index). On a large
-	// table this is the difference between ~2.6s and ~100ms. created_at ≈
-	// timestamp for ingested logs, so the visible order is unchanged.
+	// table this is the difference between ~2.6s and ~100ms. It is insert
+	// order, not request order: rows can trail their requests by seconds.
 	orderBy := "created_at DESC, id DESC"
 	customSort := false
+	requestTimeSort, requestTimeAsc := false, false
 	if sortBy != "" {
 		allowedSortFields := map[string]bool{
 			"created_at":      true,
@@ -747,6 +781,10 @@ func (r *LogRepository) List(ctx context.Context, filter *model.LogFilter, page,
 				if sortOrder == "ASC" {
 					customSort = true
 				}
+			} else if sortBy == "timestamp" {
+				// Ordered after the WHERE clause is final (requestTimeOrder).
+				requestTimeSort, requestTimeAsc = true, sortOrder == "ASC"
+				customSort = true
 			} else {
 				// Any other explicit sort can't keyset on (created_at, id), so
 				// it falls back to OFFSET pagination.
@@ -770,6 +808,32 @@ func (r *LogRepository) List(ctx context.Context, filter *model.LogFilter, page,
 		whereClause = "WHERE " + strings.Join(conditions, " AND ")
 	}
 
+	var asOf *time.Time
+	if requestTimeSort {
+		// OFFSET pages shift as logs are stored, so the pages are pinned to
+		// the rows stored by the time page 1 was read: it returns that moment
+		// and later pages send it back. A batch whose insert began before it
+		// and committed after can still slip into a later page.
+		pinned := time.Time{}
+		if filter.AsOf != nil {
+			pinned = *filter.AsOf
+		} else if err := r.db.QueryRowContext(ctx, "SELECT now()").Scan(&pinned); err != nil {
+			return nil, fmt.Errorf("failed to list logs: %w", err)
+		}
+		asOf = &pinned
+		conditions = append(conditions, fmt.Sprintf("created_at <= $%d", argIndex))
+		args = append(args, pinned)
+		argIndex++
+		whereClause = "WHERE " + strings.Join(conditions, " AND ")
+
+		var window string
+		window, orderBy = requestTimeOrder(whereClause, requestTimeAsc, argIndex)
+		args = append(args, offset+perPage+1)
+		argIndex++
+		conditions = append(conditions, window)
+		whereClause = "WHERE " + strings.Join(conditions, " AND ")
+	}
+
 	// Fetch perPage+1 rows to determine hasMore without COUNT(*)
 	// Select only columns needed for list view to reduce IO (~60% less data)
 	fetchLimit := perPage + 1
@@ -789,7 +853,7 @@ func (r *LogRepository) List(ctx context.Context, filter *model.LogFilter, page,
 			severity, error_message,
 			rule_id, rule_message, action_taken,
 			block_reason, bot_category, exploit_rule,
-			created_at
+			created_at, server_port
 		FROM logs_partitioned
 		%s
 		ORDER BY %s
@@ -818,6 +882,9 @@ func (r *LogRepository) List(ctx context.Context, filter *model.LogFilter, page,
 		var severity, errorMessage sql.NullString
 		var ruleMessage, actionTaken sql.NullString
 		var blockReason, botCategory, exploitRule sql.NullString
+		// The Stream log tab shows the port (#392); it is an integer, so it
+		// costs the list nothing like the text columns the list leaves out.
+		var serverPort sql.NullInt32
 
 		err := rows.Scan(
 			&log.ID, &log.LogType, &log.Timestamp, &host, &clientIP,
@@ -829,10 +896,14 @@ func (r *LogRepository) List(ctx context.Context, filter *model.LogFilter, page,
 			&severity, &errorMessage,
 			&ruleID, &ruleMessage, &actionTaken,
 			&blockReason, &botCategory, &exploitRule,
-			&log.CreatedAt,
+			&log.CreatedAt, &serverPort,
 		)
 		if err != nil {
 			return nil, fmt.Errorf("failed to scan log: %w", err)
+		}
+		if serverPort.Valid {
+			p := int(serverPort.Int32)
+			log.ServerPort = &p
 		}
 
 		if host.Valid {
@@ -942,5 +1013,5 @@ func (r *LogRepository) List(ctx context.Context, filter *model.LogFilter, page,
 		}
 	}
 
-	return &ListResult{Logs: logs, Total: total, NextCursor: nextCursor}, nil
+	return &ListResult{Logs: logs, Total: total, NextCursor: nextCursor, AsOf: asOf}, nil
 }

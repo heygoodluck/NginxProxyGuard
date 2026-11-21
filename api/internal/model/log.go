@@ -11,6 +11,8 @@ const (
 	LogTypeAccess LogType = "access"
 	LogTypeError  LogType = "error"
 	LogTypeModSec LogType = "modsec"
+	// LogTypeStream is one TCP/UDP connection of a stream host (#392).
+	LogTypeStream LogType = "stream"
 )
 
 type BlockReason string
@@ -79,6 +81,7 @@ var validLogTypes = map[string]bool{
 	string(LogTypeAccess): true,
 	string(LogTypeError):  true,
 	string(LogTypeModSec): true,
+	string(LogTypeStream): true,
 }
 
 var validSeverities = map[string]bool{
@@ -105,7 +108,7 @@ func IsValidBlockReason(s string) bool { _, ok := validBlockReasons[s]; return o
 // accept, in the order the database enums declare them, so a rejection can
 // name the accepted set. log_create_test.go keeps each list equal to its map.
 var (
-	LogTypes      = []string{string(LogTypeAccess), string(LogTypeError), string(LogTypeModSec)}
+	LogTypes      = []string{string(LogTypeAccess), string(LogTypeError), string(LogTypeModSec), string(LogTypeStream)}
 	LogSeverities = []string{
 		string(LogSeverityDebug), string(LogSeverityInfo), string(LogSeverityNotice), string(LogSeverityWarn),
 		string(LogSeverityError), string(LogSeverityCrit), string(LogSeverityAlert), string(LogSeverityEmerg),
@@ -149,6 +152,8 @@ type Log struct {
 	HTTPReferer       *string `json:"http_referer,omitempty"`
 	HTTPUserAgent     *string `json:"http_user_agent,omitempty"`
 	HTTPXForwardedFor *string `json:"http_x_forwarded_for,omitempty"`
+	// ServerPort is the port the request arrived on ($server_port, #389).
+	ServerPort *int `json:"server_port,omitempty"`
 
 	// Error log fields
 	Severity     *LogSeverity `json:"severity,omitempty"`
@@ -217,6 +222,7 @@ type CreateLogRequest struct {
 	HTTPReferer          string  `json:"http_referer,omitempty"`
 	HTTPUserAgent        string  `json:"http_user_agent,omitempty"`
 	HTTPXForwardedFor    string  `json:"http_x_forwarded_for,omitempty"`
+	ServerPort           int     `json:"server_port,omitempty"`
 
 	// Error log fields
 	Severity     LogSeverity `json:"severity,omitempty"`
@@ -302,6 +308,11 @@ type LogFilter struct {
 	// LogListResponse.NextCursor. Only honoured for the default
 	// (created_at DESC) sort — custom sort orders fall back to OFFSET.
 	Cursor *string `json:"cursor,omitempty"`
+
+	// AsOf pins the time sort (sort_by=timestamp) to the rows stored by then.
+	// Page 1 returns it in LogListResponse.AsOf; later pages send it back so
+	// the logs stored meanwhile do not shift them.
+	AsOf *time.Time `json:"as_of,omitempty"`
 }
 
 type LogListResponse struct {
@@ -312,6 +323,8 @@ type LogListResponse struct {
 	TotalPages int     `json:"total_pages"`
 	HasMore    bool    `json:"has_more"`
 	NextCursor *string `json:"next_cursor,omitempty"`
+	// AsOf is the moment the time sort's pages are pinned to (LogFilter.AsOf).
+	AsOf *time.Time `json:"as_of,omitempty"`
 }
 
 type LogStats struct {
@@ -363,4 +376,19 @@ type UpdateLogSettingsRequest struct {
 	RetentionDays      *int   `json:"retention_days,omitempty"`
 	MaxLogsPerType     *int64 `json:"max_logs_per_type,omitempty"`
 	AutoCleanupEnabled *bool  `json:"auto_cleanup_enabled,omitempty"`
+}
+
+// LogDetail holds the columns the log list leaves out to keep its scans of
+// compressed chunks light. The log detail fetches them for the one row it
+// shows (#389). rule_data and raw_log are not among them: they carry request
+// content the logs API does not serve.
+type LogDetail struct {
+	ID              string  `json:"id"`
+	RequestProtocol *string `json:"request_protocol,omitempty"`
+	HTTPReferer     *string `json:"http_referer,omitempty"`
+	GeoCity         *string `json:"geo_city,omitempty"`
+	GeoASN          *string `json:"geo_asn,omitempty"`
+	RuleSeverity    *string `json:"rule_severity,omitempty"`
+	AttackType      *string `json:"attack_type,omitempty"`
+	ServerPort      *int    `json:"server_port,omitempty"`
 }

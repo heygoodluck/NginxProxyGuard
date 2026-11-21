@@ -24,9 +24,17 @@ const ACCENT: Record<DNSProvider['provider_type'], { icon: string; chip: string 
     icon: 'bg-blue-100 text-blue-600 dark:bg-blue-900/30 dark:text-blue-300',
     chip: 'bg-blue-50 text-blue-700 dark:bg-blue-900/20 dark:text-blue-300',
   },
+  infomaniak: {
+    icon: 'bg-blue-100 text-blue-600 dark:bg-blue-900/30 dark:text-blue-300',
+    chip: 'bg-blue-50 text-blue-700 dark:bg-blue-900/20 dark:text-blue-300',
+  },
   ionos: {
     icon: 'bg-violet-100 text-violet-600 dark:bg-violet-900/30 dark:text-violet-300',
     chip: 'bg-violet-50 text-violet-700 dark:bg-violet-900/20 dark:text-violet-300',
+  },
+  ovh: {
+    icon: 'bg-sky-100 text-sky-600 dark:bg-sky-900/30 dark:text-sky-300',
+    chip: 'bg-sky-50 text-sky-700 dark:bg-sky-900/20 dark:text-sky-300',
   },
   manual: {
     icon: 'bg-slate-100 text-slate-600 dark:bg-slate-700 dark:text-slate-300',

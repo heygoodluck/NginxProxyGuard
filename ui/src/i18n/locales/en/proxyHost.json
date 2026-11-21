@@ -161,11 +161,11 @@
       "ddnsAutoRegisterDescription": "Automatically create and sync managed DDNS records for this host's domains so they keep pointing at this server even when your public IP changes.",
       "ddnsProvider": "DNS Provider",
       "ddnsSelectProvider": "Select a provider",
-      "ddnsProviderHint": "DDNS currently supports Cloudflare and DuckDNS only.",
+      "ddnsProviderHint": "DDNS currently supports Cloudflare, DuckDNS, Dynu and Infomaniak.",
       "ddnsStatusHint": "After saving, check sync status under Certificates → DDNS.",
       "ddnsProxied": "Cloudflare proxied",
       "ddnsProxiedHint": "Default for managed DDNS records created for this host. Per-record overrides on the DDNS page are preserved.",
-      "ddnsNoProviders": "No Cloudflare/DuckDNS providers available. Add one under Certificates > DNS Providers first.",
+      "ddnsNoProviders": "No Cloudflare/DuckDNS/Dynu/Infomaniak providers available. Add one under Certificates > DNS Providers first.",
       "ddnsDisableTitle": "Turn DDNS off",
       "ddnsDisableMessage": "Saving removes the DDNS records this host managed from NPG."
     },
@@ -464,7 +464,11 @@
         "infoStaticOnly": "Only static assets (js, css, images, fonts) will be cached",
         "infoAll": "All responses except /api/* paths will be cached",
         "infoTTL": "Cache duration:",
-        "infoHeader": "X-Cache-Status header shows HIT/MISS"
+        "infoHeader": "X-Cache-Status header shows HIT/MISS",
+        "bufferingOffTitle": "Proxy buffering is off, so nothing is cached",
+        "bufferingOff_host": "While buffering is off, responses are not stored and X-Cache-Status stays MISS. To use the cache, set Proxy Buffering to \"On\" in the proxy settings below. If this host needs buffering off for streaming, it cannot use the cache.",
+        "bufferingOff_global": "Proxy buffering is off in the global settings. While it is off, responses are not stored. To use the cache on this host, set Proxy Buffering to \"On\" in the proxy settings below.",
+        "bufferingOff_advanced": "The advanced config contains proxy_buffering off. While buffering is off, responses are not stored. Remove that line to use the cache."
       },
       "compression": {
         "title": "Compression",

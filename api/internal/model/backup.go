@@ -241,6 +241,10 @@ type ExportData struct {
 	GlobalWAF             *GlobalWAFExport             `json:"global_waf,omitempty"`
 	CloudflareTunnel      *CloudflareTunnelExport      `json:"cloudflare_tunnel,omitempty"`
 
+	// Custom error pages (#335). Absent in older backups: a restore of one
+	// leaves the current pages alone. Present, it replaces them.
+	CustomErrorPages []CustomErrorPageExport `json:"custom_error_pages"`
+
 	// Roles (#222). Assignments are deliberately NOT exported — see RoleExport.
 	Roles []RoleExport `json:"roles,omitempty"`
 
@@ -577,6 +581,8 @@ type GlobalFail2banExport struct {
 	BanTime    int    `json:"ban_time"`
 	FailCodes  string `json:"fail_codes"`
 	Action     string `json:"action"`
+
+	IgnorePrivateIPs bool `json:"ignore_private_ips"` // absent in older backups: false, the default
 }
 
 // GlobalRateLimitExport represents the singleton global rate-limit default (#198 slice 5).
@@ -713,6 +719,16 @@ type AccessListData struct {
 	SatisfyAny  bool                 `json:"satisfy_any"`
 	PassAuth    bool                 `json:"pass_auth"`
 	Items       []AccessListItemData `json:"items,omitempty"`
+
+	// AuthUsers are the basic auth accounts with their SHA-512 crypt hashes
+	// (#387). A backup without them restores a list with none.
+	AuthUsers []AccessListAuthUserData `json:"auth_users,omitempty"`
+}
+
+// AccessListAuthUserData is a basic auth account of an access list for export.
+type AccessListAuthUserData struct {
+	Username     string `json:"username"`
+	PasswordHash string `json:"password_hash"`
 }
 
 // AccessListItemData represents access list item for export
@@ -1085,4 +1101,10 @@ type LogSettingsExport struct {
 	RetentionDays      int    `json:"retention_days"`
 	MaxLogsPerType     *int64 `json:"max_logs_per_type,omitempty"`
 	AutoCleanupEnabled bool   `json:"auto_cleanup_enabled"`
+}
+
+// CustomErrorPageExport is a custom error page for export (#335).
+type CustomErrorPageExport struct {
+	StatusCode int    `json:"status_code"`
+	HTML       string `json:"html"`
 }

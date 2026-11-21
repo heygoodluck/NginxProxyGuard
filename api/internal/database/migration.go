@@ -1910,6 +1910,75 @@ END $$;`,
     CONSTRAINT proxy_host_log_rules_proxy_host_id_fkey FOREIGN KEY (proxy_host_id) REFERENCES public.proxy_hosts(id) ON DELETE CASCADE
 )`,
 		},
+		{
+			// Fail2ban leaves private and link-local addresses alone (#384).
+			desc: "global_fail2ban.ignore_private_ips (#384)",
+			sql:  `ALTER TABLE public.global_fail2ban ADD COLUMN IF NOT EXISTS ignore_private_ips boolean DEFAULT false NOT NULL`,
+		},
+		{
+			// The port a request arrived on, for the log detail (#389). Nullable with
+			// no default, so TimescaleDB adds it to compressed chunks as metadata only.
+			desc: "logs_partitioned.server_port (#389)",
+			sql:  `ALTER TABLE public.logs_partitioned ADD COLUMN IF NOT EXISTS server_port integer`,
+		},
+		{
+			// Basic auth accounts of an access list (#387).
+			desc: "access_list_auth_users (#387)",
+			sql: `CREATE TABLE IF NOT EXISTS public.access_list_auth_users (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    access_list_id uuid NOT NULL,
+    username character varying(64) NOT NULL,
+    password_hash text NOT NULL,
+    created_at timestamp with time zone DEFAULT now(),
+    CONSTRAINT access_list_auth_users_pkey PRIMARY KEY (id),
+    CONSTRAINT access_list_auth_users_access_list_id_fkey FOREIGN KEY (access_list_id) REFERENCES public.access_lists(id) ON DELETE CASCADE
+)`,
+		},
+		{
+			desc: "idx_access_list_auth_users_list_username (#387)",
+			sql:  `CREATE UNIQUE INDEX IF NOT EXISTS idx_access_list_auth_users_list_username ON public.access_list_auth_users USING btree (access_list_id, username)`,
+		},
+		{
+			// Custom HTML for NPG's own error pages (#335).
+			desc: "custom_error_pages (#335)",
+			sql: `CREATE TABLE IF NOT EXISTS public.custom_error_pages (
+    status_code integer NOT NULL,
+    html text NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT custom_error_pages_pkey PRIMARY KEY (status_code),
+    CONSTRAINT custom_error_pages_status_code_check CHECK (status_code = ANY (ARRAY[403, 502, 503, 504]))
+)`,
+		},
+		{
+			// CRS 941310 looks for the bytes 0xBC and 0xBE, a US-ASCII
+			// encoding trick only old Internet Explorer fell for. Those bytes
+			// sit inside most UTF-8 characters outside English (Korean, CJK,
+			// Cyrillic, German ü), so any post with an HTML closing tag and
+			// such text trips it: on production every hit in 30 days was a
+			// blog or forum post, and one auto-banned its author. It starts
+			// out globally disabled, as a row the WAF settings page lists and
+			// can re-enable. The 'crs_941310_default_off_v1' marker makes this
+			// run once, so a rule an operator turned back on stays on.
+			desc: "disable CRS 941310 globally by default, once",
+			sql: `DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM schema_migrations WHERE version = 'crs_941310_default_off_v1') THEN
+        RETURN;
+    END IF;
+    INSERT INTO public.global_waf_rule_exclusions (rule_id, rule_category, rule_description, reason, disabled_by)
+    VALUES ('941310', 'XSS', 'US-ASCII Malformed Encoding XSS Filter',
+            'Off by default: non-English UTF-8 text next to an HTML tag trips it. Turn it back on here if you need it.', 'system')
+    ON CONFLICT (rule_id) DO NOTHING;
+    INSERT INTO schema_migrations (version) VALUES ('crs_941310_default_off_v1') ON CONFLICT DO NOTHING;
+END $$`,
+		},
+		{
+			// One TCP/UDP connection of a stream host, read from
+			// stream_raw.log (#392). ADD VALUE runs in its own Exec, so the
+			// new value is committed before any insert uses it.
+			desc: "log_type stream (#392)",
+			sql:  `ALTER TYPE public.log_type ADD VALUE IF NOT EXISTS 'stream'`,
+		},
 	}
 	for _, a := range upgrades {
 		if _, err := db.Exec(a.sql); err != nil {
@@ -2254,7 +2323,8 @@ func (db *DB) migrateToTimescaleDB() {
 			geo_org text,
 			block_reason block_reason DEFAULT 'none',
 			bot_category text,
-			exploit_rule varchar(50)
+			exploit_rule varchar(50),
+			server_port integer
 		)
 	`)
 	if err != nil {
@@ -2312,7 +2382,7 @@ func (db *DB) migrateToTimescaleDB() {
 				severity, error_message, rule_id, rule_message, rule_severity, rule_data,
 				attack_type, action_taken, proxy_host_id, raw_log, created_at,
 				geo_country, geo_country_code, geo_city, geo_asn, geo_org,
-				block_reason, bot_category, exploit_rule
+				block_reason, bot_category, exploit_rule, server_port
 			)
 			SELECT
 				lp.id, lp.log_type, lp.timestamp, lp.host, lp.client_ip, lp.request_method, lp.request_uri,
@@ -2322,7 +2392,7 @@ func (db *DB) migrateToTimescaleDB() {
 				lp.severity, lp.error_message, lp.rule_id, lp.rule_message, lp.rule_severity, lp.rule_data,
 				lp.attack_type, lp.action_taken, lp.proxy_host_id, lp.raw_log, lp.created_at,
 				lp.geo_country, lp.geo_country_code, lp.geo_city, lp.geo_asn, lp.geo_org,
-				lp.block_reason, lp.bot_category, lp.exploit_rule
+				lp.block_reason, lp.bot_category, lp.exploit_rule, lp.server_port
 			FROM logs_partitioned lp
 			WHERE NOT EXISTS (
 				SELECT 1 FROM logs_hypertable lh WHERE lh.id = lp.id

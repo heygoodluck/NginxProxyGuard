@@ -162,7 +162,9 @@
       "duckdns": "DuckDNS",
       "dynu": "Dynu",
       "ionos": "IONOS",
-      "manual": "Manual"
+      "ovh": "OVHcloud",
+      "manual": "Manual",
+      "infomaniak": "Infomaniak (DynDNS)"
     },
     "default": "Default",
     "configured": "Configured",
@@ -185,7 +187,9 @@
         "duckdns": "My DuckDNS Account",
         "dynu": "My Dynu Account",
         "ionos": "My IONOS Account",
-        "manual": "My Manual Setup"
+        "ovh": "My OVHcloud Account",
+        "manual": "My Manual Setup",
+        "infomaniak": "My Infomaniak DynDNS"
       },
       "providerType": "Provider Type",
       "setDefault": "Set as Default",
@@ -240,6 +244,25 @@
         "apiKeyPlaceholder": "Enter your IONOS API key secret",
         "apiKeyHelp": "The secret that goes with the prefix. Enter only the secret, without the prefix and the dot; it is certbot's dns_ionos_secret."
       },
+      "ovh": {
+        "title": "OVHcloud Credentials",
+        "endpoint": "API Endpoint",
+        "endpointHelp": "The OVHcloud API region of the account that holds the DNS zone.",
+        "endpoints": {
+          "eu": "OVHcloud Europe (ovh-eu)",
+          "ca": "OVHcloud Canada (ovh-ca)",
+          "us": "OVHcloud US (ovh-us)"
+        },
+        "applicationKey": "Application Key",
+        "applicationKeyPlaceholder": "Enter your OVHcloud application key",
+        "applicationKeyHelp": "Create the keys on https://eu.api.ovh.com/createToken/ (or the page of your region) with GET/PUT/POST/DELETE on /domain/zone/*. This is certbot's dns_ovh_application_key.",
+        "applicationSecret": "Application Secret",
+        "applicationSecretPlaceholder": "Enter your OVHcloud application secret",
+        "applicationSecretHelp": "Shown once when the keys are created. This is certbot's dns_ovh_application_secret.",
+        "consumerKey": "Consumer Key",
+        "consumerKeyPlaceholder": "Enter your OVHcloud consumer key",
+        "consumerKeyHelp": "The key that carries the rights granted on /domain/zone/*. This is certbot's dns_ovh_consumer_key."
+      },
       "test": {
         "button": "Test Connection",
         "testing": "Testing...",
@@ -251,6 +274,12 @@
         "nameRequired": "Name is required",
         "createFailed": "Failed to create DNS provider",
         "updateFailed": "Failed to update DNS provider"
+      },
+      "infomaniak": {
+        "title": "Infomaniak DynDNS",
+        "username": "DynDNS username",
+        "password": "DynDNS password",
+        "help": "DDNS only (IPv4), not DNS-01 certificates. Create the dynamic DNS hostname in Infomaniak Manager first, then use its dedicated DynDNS username and password, not your Manager login or API token. The connection test checks the credential format only. When editing credentials, enter both fields again."
       }
     }
   },
@@ -261,7 +290,7 @@
     "digitalocean": "DigitalOcean",
     "namecheap": "Namecheap",
     "gandi": "Gandi",
-    "ovh": "OVH",
+    "ovh": "OVHcloud",
     "custom": "Custom"
   },
   "fields": {

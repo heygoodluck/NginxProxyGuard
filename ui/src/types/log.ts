@@ -1,4 +1,4 @@
-export type LogType = "access" | "error" | "modsec";
+export type LogType = "access" | "error" | "modsec" | "stream";
 
 export type LogSeverity =
   | "debug"
@@ -56,6 +56,9 @@ export interface Log {
   http_referer?: string;
   http_user_agent?: string;
   http_x_forwarded_for?: string;
+  // Port the request arrived on. GET /logs/:id returns it (#389); the list
+  // returns it as well, which the stream rows show next to the host (#392).
+  server_port?: number;
 
   // Error log fields
   severity?: LogSeverity;
@@ -83,6 +86,12 @@ export interface Log {
   // Ban status (runtime computed by backend)
   is_banned?: boolean;
 }
+
+// The columns GET /logs leaves out, fetched for the row the log detail shows (#389).
+export type LogDetail = Pick<
+  Log,
+  'id' | 'request_protocol' | 'http_referer' | 'geo_city' | 'geo_asn' | 'rule_severity' | 'attack_type' | 'server_port'
+>;
 
 export interface LogFilter {
   log_type?: LogType;
@@ -150,6 +159,8 @@ export interface LogListResponse {
   total_pages: number;
   has_more?: boolean;
   next_cursor?: string;
+  // The moment the time sort's pages are pinned to; send it back for the next pages.
+  as_of?: string;
 }
 
 export interface LogStats {
@@ -177,6 +188,8 @@ export interface HostLogRulesEntry extends HostLogRules {
   proxy_host_id: string;
   domain_names: string[];
   enabled: boolean;
+  /** "stream" for a TCP/UDP stream host (#392): only skip_all and skip_statuses apply. */
+  proxy_type?: string;
   updated_at?: string;
 }
 

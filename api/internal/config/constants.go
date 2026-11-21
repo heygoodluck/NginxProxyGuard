@@ -3,7 +3,7 @@ package config
 import "time"
 
 // Application version
-const AppVersion = "2.69.0"
+const AppVersion = "2.72.3"
 
 // Health status constants
 const (
@@ -16,6 +16,9 @@ const (
 	StatusDegraded   = "degraded"
 	StatusConnecting = "connecting"
 	StatusUnknown    = "unknown"
+	// StatusLocal is the /health cache status when no REDIS_URL is set and the
+	// in-process cache serves instead.
+	StatusLocal = "local"
 )
 
 // File permission constants

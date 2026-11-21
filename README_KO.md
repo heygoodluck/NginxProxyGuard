@@ -49,7 +49,7 @@
 **강력한 보안, 쉬운 관리** - Nginx의 복잡함은 줄이고, 보안은 극대화
 
 ### 🔒 SSL 자동화
-Let's Encrypt 통합 및 자동 갱신. DNS-01 챌린지를 통한 와일드카드 인증서 지원. **Cloudflare**, **AWS Route 53**, **DuckDNS**, **Dynu**, **IONOS** 등 다양한 DNS 프로바이더 지원.
+Let's Encrypt 통합 및 자동 갱신. DNS-01 챌린지를 통한 와일드카드 인증서 지원. **Cloudflare**, **AWS Route 53**, **DuckDNS**, **Dynu**, **IONOS**, **OVHcloud** 등 다양한 DNS 프로바이더 지원.
 
 Route 53은 액세스 키 쌍 없이도 사용할 수 있습니다. DNS 프로바이더에서 **AWS 기본 자격 증명 사용**을 켜면 AWS 기본 자격 증명 체인(EC2 인스턴스 역할, ECS 태스크 역할, 또는 `api` 컨테이너의 `AWS_*` 환경 변수)으로 인증합니다. API 컨테이너는 bridge 네트워크에서 실행되므로 EC2에서는 인스턴스 메타데이터 서비스가 두 번째 홉을 허용해야 합니다: IMDSv2에 `HttpPutResponseHopLimit` 2 (`aws ec2 modify-instance-metadata-options --instance-id <id> --http-tokens required --http-put-response-hop-limit 2`).
 
@@ -127,7 +127,9 @@ UDP를 통한 더 빠르고 안정적인 연결을 위한 최신 프로토콜 �
 프록시 호스트 설정 실패에 대한 실행 가능한 에러 가이드. 클릭 가능한 에러 배지와 상세 트러블슈팅. Nginx 시작 시 깨진 설정 자동 비활성화.
 
 ### 🌐 다이나믹 DNS (v2.21.0, 통합 v2.23.0)
-공인 IP가 바뀌어도 도메인이 홈서버를 가리키도록 유지하는 내장 DDNS (Cloudflare / DuckDNS / Dynu). 프록시 호스트마다 토글 하나로 켜면 그 호스트의 도메인이 관리형 DDNS 레코드가 되어 도메인 변경 시 자동 동기화되고 호스트 삭제 시 함께 정리됩니다. 기존 호스트 일괄 등록과 갱신 주기 설정도 지원합니다.
+공인 IP가 바뀌어도 도메인이 홈서버를 가리키도록 유지하는 내장 DDNS (Cloudflare / DuckDNS / Dynu / Infomaniak). 프록시 호스트마다 토글 하나로 켜면 그 호스트의 도메인이 관리형 DDNS 레코드가 되어 도메인 변경 시 자동 동기화되고 호스트 삭제 시 함께 정리됩니다. 기존 호스트 일괄 등록과 갱신 주기 설정도 지원합니다.
+
+Infomaniak을 사용하려면 먼저 [Infomaniak Manager](https://www.infomaniak.com/en/support/faq/2357/manage-a-dynamic-ip-with-infomaniak-dyndns)의 **Dynamic DNS**에서 각 호스트를 생성하세요. **인증서 > DNS 프로바이더**에서 **Infomaniak (DynDNS)**을 추가하고 전용 DynDNS 사용자 이름과 비밀번호(Manager 로그인이나 API 토큰 아님)를 입력한 뒤 DDNS 레코드 또는 프록시 호스트에서 선택하세요. 기존 IPv4/A 레코드만 갱신하며 원격 레코드 생성·삭제, TTL 변경, DNS-01 인증서는 지원하지 않습니다. 연결 테스트는 자격 증명 형식만 확인하며, 실제 갱신은 DDNS 동기화로 확인하세요.
 
 ### 🔐 ForwardAuth (v2.27.0)
 프록시 호스트 앞에 **Authelia**, **Authentik** 또는 커스텀 `auth_request` 프로바이더를 두고, 호스트별 우회 경로를 지정할 수 있습니다. (한 호스트는 ForwardAuth와 지오/봇 챌린지 중 하나만 사용합니다.)
@@ -165,7 +167,7 @@ Cloudflare나 다른 프록시 뒤에서 운영한다면 설정 → 신뢰 프�
 |------|------|
 | **Nginx 1.30.4** | HTTP/3 & QUIC을 지원하는 고성능 HTTP 및 stream 리버스 프록시 코어 |
 | **TimescaleDB (PostgreSQL 17)** | 로그 자동 압축을 위한 시계열 최적화 데이터베이스 |
-| **Valkey 9** | Redis 호환 고속 캐싱 및 세션 관리 (선택) |
+| **Valkey 9** | Redis 호환 고속 캐싱 및 세션 관리 (선택 — 없으면 API가 크기 제한이 있는 자체 메모리에 캐시) |
 | **Go 1.26 (Echo v4)** | 효율적인 리소스 관리와 동시성 처리 백엔드 API |
 | **React 19 & TypeScript 6** | 타입 안전성과 컴포넌트 기반의 모던 UI (Vite 8 + Tailwind 4) |
 | **ModSecurity v3.0.15** | OWASP Core Rule Set v4.26.0 기반 웹 애플리케이션 방화벽 |
@@ -257,6 +259,10 @@ docker compose exec api ./server reset-password --clear-2fa
 
 > **compose 수준의 새 옵션**(포트 재정의, API/로그인 속도 제한, `TRUSTED_PROXY_CIDR`, 컨테이너 로그 용량 제한, capability 제거)은 `docker-compose.yml`을 갱신한 설치에만 적용됩니다 — 이미지만 받으면 예전 compose 파일이 그대로 남습니다. 업그레이드 후 현재 [docker-compose.yml](./docker-compose.yml)과 비교하세요. 변경 내역은 [최신 릴리즈](https://github.com/svrforum/NginxProxyGuard/releases)와 [주요 기능](#-주요-기능)을 참조하세요.
 
+### Nginx Proxy Manager에서 옮겨 오기
+
+[npm-to-npg](https://github.com/Aerya/npm-to-npg)는 Nginx Proxy Manager의 호스트를 두 쪽 API로 NPG에 옮겨 주는 대화형 스크립트입니다. 별도 저장소에서 관리되는 커뮤니티 도구이며, 무엇을 옮기고 무엇을 건너뛰는지는 그 README에 정리돼 있습니다.
+
 ---
 
 ## 📚 API 문서
@@ -306,8 +312,10 @@ https://localhost:81/api/docs
 | `UI_PORT` | 관리 패널 호스트 포트 | `81` |
 | `NGINX_HTTP_PORT` / `NGINX_HTTPS_PORT` | nginx 리슨 포트 (host 네트워크 모드; 80/443이 이미 사용 중일 때 변경, 예: Synology DSM) | `80` / `443` |
 | `API_HOST_PORT` | nginx가 API에 접근하는 루프백 호스트 포트 (다른 서비스와 충돌 금지) | `9080` |
-| `API_RATE_LIMIT_PER_MINUTE` | IP당 분당 API 요청 한도; `0` = 끔; Valkey 필요 | `600` |
-| `AUTH_RATE_LIMIT_PER_MINUTE` | 로그인 엔드포인트 전용 IP당 분당 한도; `0` = 끔; Valkey 필요 | `100` |
+| `API_RATE_LIMIT_PER_MINUTE` | IP당 분당 API 요청 한도; `0` = 끔; Valkey에서 세며, Valkey가 없으면 API 메모리에서 셈 | `600` |
+| `AUTH_RATE_LIMIT_PER_MINUTE` | 로그인 엔드포인트 전용 IP당 분당 한도; `0` = 끔; 세는 방식은 위와 같음 | `100` |
+| `REDIS_URL` | API가 캐시로 쓰는 Valkey/Redis. 비워 두면 Valkey 없이 동작하며, 캐시와 rate limit 카운터를 API 프로세스 메모리에 둠 (NPG처럼 API 컨테이너가 하나일 때) | `redis://valkey:6379/0` |
+| `NPG_LOCAL_CACHE_MAX_MB` | Valkey가 연결되지 않은 동안 쓰는 자체 메모리 캐시의 상한; 미설정 = API 메모리 한도(cgroup, `GOMEMLIMIT`, RAM 중 가장 작은 값)의 1/32을 4–64 MiB 범위로; `0` = 끔 | 자동 |
 | `TRUSTED_PROXY_CIDR` | API가 `X-Forwarded-For` 홉으로 신뢰할 CIDR(쉼표 구분); 미설정 = 루프백/링크로컬/사설망 전부 신뢰 | (미설정) |
 
 ---

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"nginx-proxy-guard/internal/model"
+	"nginx-proxy-guard/internal/redact"
 )
 
 // Access log format (with host and timing):
@@ -71,6 +72,9 @@ var (
 	upstreamAddrRegex     = regexp.MustCompile(`ua="([^"]*)"`)
 	upstreamStatusRegex   = regexp.MustCompile(`us="([^"]*)"`)
 	errorLogClientIPRegex = regexp.MustCompile(`client:\s+([0-9a-fA-F:.]+)`)
+
+	// $server_port, last on the line (#389). Lines written before it was added have none.
+	serverPortRegex = regexp.MustCompile(`(?:^|\s)sp=(\d{1,5})(?:\s|$)`)
 )
 
 // Old access log format (without host) - fallback
@@ -184,6 +188,13 @@ func (c *LogCollector) parseAccessLog(line string) (*model.CreateLogRequest, err
 		upstreamAddr := extractUpstreamField(tail, upstreamAddrRegex)
 		upstreamStatus := extractUpstreamField(tail, upstreamStatusRegex)
 
+		var serverPort int
+		if spMatches := serverPortRegex.FindStringSubmatch(tail); spMatches != nil {
+			if p, err := strconv.Atoi(spMatches[1]); err == nil && p <= 65535 {
+				serverPort = p
+			}
+		}
+
 		return &model.CreateLogRequest{
 			LogType:              model.LogTypeAccess,
 			Timestamp:            timestamp,
@@ -205,6 +216,7 @@ func (c *LogCollector) parseAccessLog(line string) (*model.CreateLogRequest, err
 			UpstreamResponseTime: upstreamResponseTime,
 			UpstreamAddr:         upstreamAddr,
 			UpstreamStatus:       upstreamStatus,
+			ServerPort:           serverPort,
 		}, nil
 	}
 
@@ -417,8 +429,10 @@ func storedModSecRecord(tx ModSecTransaction) string {
 	tx.Response.Headers = nil
 	msgs := make([]ModSecMessage, len(tx.Messages))
 	for i, m := range tx.Messages {
-		m.Details.Data = capRunes(m.Details.Data, storedModSecFieldCap)
-		m.Details.Match = capRunes(m.Details.Match, storedModSecFieldCap)
+		// Redacted before the cap, which could cut the end a match line is found by.
+		data, match := redact.ModSecMessage(m.Details.Data, m.Details.Match)
+		m.Details.Data = capRunes(data, storedModSecFieldCap)
+		m.Details.Match = capRunes(match, storedModSecFieldCap)
 		msgs[i] = m
 	}
 	tx.Messages = msgs
@@ -484,7 +498,7 @@ func (c *LogCollector) parseModSecLog(line string) (*model.CreateLogRequest, err
 		}
 		ruleMessage = msg.Message
 		ruleSeverity = msg.Details.Severity
-		ruleData = msg.Details.Data
+		ruleData, _ = redact.ModSecMessage(msg.Details.Data, msg.Details.Match)
 		if id, err := strconv.ParseInt(msg.Details.RuleID, 10, 64); err == nil {
 			ruleID = id
 		}

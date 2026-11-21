@@ -19,7 +19,7 @@ info:
     - `X-RateLimit-Remaining`: Remaining requests
     - `X-RateLimit-Reset`: Window reset time
 
-  version: 2.69.0
+  version: 2.72.3
   contact:
     name: Nginx Proxy Guard Support
     url: https://github.com/svrforum/nginxproxyguard
@@ -2181,6 +2181,16 @@ paths:
           schema:
             type: string
             format: uuid
+        - name: type
+          in: query
+          description: |
+            Narrows the list to one type of ban (#394). `auto` and `manual` follow how the
+            ban was made; `waf`, `fail2ban`, `rate_limit` and `bot` follow the reason, as
+            the banned-IP screen labels it. The total, page count and counts describe the
+            narrowed list. `all` or omitting it lists every type; any other value is a 400.
+          schema:
+            type: string
+            enum: [all, auto, manual, waf, fail2ban, rate_limit, bot]
         - name: page
           in: query
           schema:
@@ -3655,16 +3665,25 @@ paths:
           in: query
           description: |
             Opaque keyset token from a previous response's `next_cursor`. Honoured only
-            for the default sort, created_at descending (`sort_by=timestamp` descending
-            uses it too); any other explicit sort falls back to offset pagination and
-            the cursor is ignored.
+            for the default sort, created_at descending; any other explicit sort,
+            `timestamp` included, pages by offset and ignores the cursor.
           schema:
             type: string
+        - name: as_of
+          in: query
+          description: |
+            For `sort_by=timestamp`: the `as_of` page 1 returned (RFC 3339). Pages are
+            read from the logs stored by then, so the logs stored meanwhile do not
+            shift them. Without it the request is pinned to the current time and
+            returns that in `as_of`.
+          schema:
+            type: string
+            format: date-time
         - name: log_type
           in: query
           schema:
             type: string
-            enum: [access, error, modsec]
+            enum: [access, error, modsec, stream]
         - name: host
           in: query
           description: Exact match, or prefix wildcard when it starts with `*` (e.g. `*.example.com`).
@@ -3934,11 +3953,10 @@ paths:
         - name: sort_by
           in: query
           description: |
-            Unrecognised values fall back to created_at DESC. `timestamp` is served by
-            the created_at order: created_at is when the row was stored, seconds after
-            the request's timestamp, so only requests from the same moment can change
-            places. Only created_at and timestamp support cursor pagination (descending);
-            the others switch the query to offset pagination.
+            Unrecognised values fall back to created_at DESC. created_at is when the
+            row was stored, which trails the request by seconds, so it is not request
+            order; `timestamp` is. Only created_at supports cursor pagination
+            (descending); the others page by offset, `timestamp` pinned by `as_of`.
           schema:
             type: string
             enum: [created_at, timestamp, body_bytes_sent, request_time, status_code, client_ip, host]
@@ -4014,7 +4032,7 @@ paths:
           in: query
           schema:
             type: string
-            enum: [access, error, modsec]
+            enum: [access, error, modsec, stream]
         - name: host
           in: query
           schema:
@@ -4383,6 +4401,73 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '500':
           description: Update succeeded but regenerating the host configs failed
+  /settings/error-pages:
+    get:
+      tags: [Settings]
+      summary: Custom error pages
+      description: |
+        NPG's own error pages that can be replaced (`statuses`: the block page
+        403 and the backend error pages 502, 503, 504) and the custom ones set
+        (#335). A custom page replaces the built-in one on every proxy host and
+        on the default server. nginx serves it with
+        `Content-Security-Policy: default-src 'none'; ...; sandbox`: no script
+        runs, since the page appears on each proxied site's own origin.
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: The pages
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomErrorPages'
+  /settings/error-pages/{status}:
+    parameters:
+      - name: status
+        in: path
+        required: true
+        schema:
+          type: integer
+          enum: [403, 502, 503, 504]
+    put:
+      tags: [Settings]
+      summary: Set a custom error page
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [html]
+              properties:
+                html:
+                  type: string
+                  description: UTF-8 HTML, at most 256 KB. Scripts in it do not run.
+      responses:
+        '200':
+          description: The pages after the change
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomErrorPages'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+    delete:
+      tags: [Settings]
+      summary: Go back to the built-in error page
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: The pages after the change
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomErrorPages'
+        '400':
+          $ref: '#/components/responses/BadRequest'
   /settings/global-fail2ban:
     get:
       tags: [Settings]
@@ -7756,6 +7841,41 @@ paths:
                     format: int64
                   message:
                     type: string
+  /logs/{id}:
+    get:
+      tags: [Logs]
+      summary: Columns of one log row that the list leaves out
+      description: |
+        The log list returns a trimmed set of columns. The log detail view
+        fetches the rest for the row it shows. `created_at` is the row's
+        `created_at` as `GET /logs` returned it; the lookup needs it to find the
+        row's chunk.
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: created_at
+          in: query
+          required: true
+          schema:
+            type: string
+            format: date-time
+      responses:
+        '200':
+          description: The row's remaining columns
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LogDetail'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
   /logs/autocomplete/hosts:
     get:
       tags: [Logs]
@@ -8189,7 +8309,7 @@ paths:
       tags: [Logs]
       summary: List raw nginx log files on disk
       description: |
-        Only raw log files are listed (access_raw.log, error_raw.log and their rotated
+        Only raw log files are listed (access_raw.log, error_raw.log, stream_raw.log and their rotated
         copies); symlinks and other files are skipped. The live files come first, then
         the newest rotation first. `raw_log_enabled` reflects whether nginx is writing
         files at all; when the log directory is unreadable the endpoint still returns 200
@@ -8242,7 +8362,7 @@ paths:
           in: path
           required: true
           description: >-
-            A raw log file name (access_raw.log, error_raw.log or a rotated copy such as
+            A raw log file name (access_raw.log, error_raw.log, stream_raw.log or a rotated copy such as
             access_raw.log-20261009-000000.gz). Any other name is rejected with 400.
           schema:
             type: string
@@ -8282,7 +8402,7 @@ paths:
           in: path
           required: true
           description: >-
-            A raw log file name (access_raw.log, error_raw.log or a rotated copy such as
+            A raw log file name (access_raw.log, error_raw.log, stream_raw.log or a rotated copy such as
             access_raw.log-20261009-000000.gz). Any other name is rejected with 400.
           schema:
             type: string
@@ -8330,7 +8450,7 @@ paths:
       tags: [Logs]
       summary: Delete a rotated log file
       description: |
-        The live `access_raw.log` and `error_raw.log` cannot be deleted (nginx keeps
+        The live `access_raw.log`, `error_raw.log` and `stream_raw.log` cannot be deleted (nginx keeps
         writing to an unlinked file), nor can symlinks or files that are not raw logs.
       security:
         - BearerAuth: []
@@ -8339,7 +8459,7 @@ paths:
           in: path
           required: true
           description: >-
-            A raw log file name (access_raw.log, error_raw.log or a rotated copy such as
+            A raw log file name (access_raw.log, error_raw.log, stream_raw.log or a rotated copy such as
             access_raw.log-20261009-000000.gz). Any other name is rejected with 400.
           schema:
             type: string
@@ -8622,7 +8742,7 @@ paths:
     get:
       tags: [Proxy Hosts]
       summary: Get proxy host by domain name
-      description: Looks up a single proxy host by one of its domain names. Requires the `proxy:read` scope when called with an API token.
+      description: Looks up the proxy host that serves a domain name. An exact domain name wins; otherwise the match ignores case and a wildcard domain (`*.example.com`) covers its subdomains, the longest wildcard winning. Requires the `proxy:read` scope when called with an API token.
       security:
         - BearerAuth: []
       parameters:
@@ -10156,7 +10276,7 @@ paths:
         (Cloudflare's "auto").
 
         `dns_provider_id` must reference an existing DNS provider; only providers of type
-        `cloudflare`, `duckdns` or `dynu` have a DDNS updater. Creation does not verify the
+        `cloudflare`, `duckdns`, `dynu` or `infomaniak` have a DDNS updater. Creation does not verify the
         provider type — a record pointing at any other provider is accepted here and fails at
         sync time with `provider "<type>" not supported for DDNS` in `last_error`.
 
@@ -10271,7 +10391,7 @@ paths:
         '400':
           description: |
             `proxy_host_ids` empty, `dns_provider_id` missing, provider not found, or provider
-            type is not Cloudflare/DuckDNS/Dynu.
+            type is not Cloudflare/DuckDNS/Dynu/Infomaniak.
           content:
             application/json:
               schema:
@@ -12254,7 +12374,7 @@ components:
           type: string
           format: uuid
           nullable: true
-          description: Required when ddns_enabled is true; the provider's type must be cloudflare, duckdns or dynu, otherwise the write is rejected with 400.
+          description: Required when ddns_enabled is true; the provider's type must be cloudflare, duckdns, dynu or infomaniak, otherwise the write is rejected with 400.
         ddns_proxied:
           type: boolean
           description: Default Cloudflare "proxied" flag for the managed DDNS records of this host.
@@ -13441,6 +13561,11 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/IPStat'
+        top_private_ips:
+          type: array
+          description: Loopback and private addresses, which top_ips leaves out.
+          items:
+            $ref: '#/components/schemas/IPStat'
         top_user_agents:
           type: array
           items:
@@ -13550,7 +13675,7 @@ components:
           type: string
         provider_type:
           type: string
-          enum: [cloudflare, route53, duckdns, dynu, ionos, manual]
+          enum: [cloudflare, route53, duckdns, dynu, infomaniak, ionos, ovh, manual]
         is_default:
           type: boolean
         has_credentials:
@@ -13563,6 +13688,10 @@ components:
           description: >-
             Route 53 only: the provider authenticates with the AWS default
             credential chain instead of an access key pair. Omitted otherwise.
+        endpoint:
+          type: string
+          enum: [ovh-eu, ovh-ca, ovh-us]
+          description: OVHcloud only, the API region of the stored keys. Omitted otherwise.
         created_at:
           type: string
           format: date-time
@@ -13577,7 +13706,7 @@ components:
           type: string
         provider_type:
           type: string
-          enum: [cloudflare, route53, duckdns, dynu, ionos, manual]
+          enum: [cloudflare, route53, duckdns, dynu, infomaniak, ionos, ovh, manual]
         credentials:
           type: object
           description: >-
@@ -13587,6 +13716,10 @@ components:
             credential chain — environment, shared config files, ECS task role, EC2
             instance role), optional region and hosted_zone_id. duckdns: token. dynu: api_key. ionos: api_key_prefix and
             api_key (IONOS public prefix and secret; sent to IONOS as prefix.secret).
+            infomaniak: username and password for a preconfigured DynDNS hostname (DDNS IPv4 only; no DNS-01).
+            The Infomaniak connection test validates credential format only.
+            ovh: application_key, application_secret and consumer_key, optional endpoint
+            (ovh-eu, ovh-ca or ovh-us; default ovh-eu).
             manual: none required.
         is_default:
           type: boolean
@@ -13691,20 +13824,36 @@ components:
         satisfy_any:
           type: boolean
           description: >-
-            True emits `satisfy any;` into the host config; false emits nothing and
-            nginx applies its default of `satisfy all`.
+            True emits `satisfy any;` into the host config: an address the rules allow
+            gets in without an account, and an account gets in from any address. False
+            emits nothing and nginx applies its default of `satisfy all`: both are needed.
         pass_auth:
           type: boolean
           description: >-
-            Stored and returned, but currently not read by nginx config generation — it
-            has no effect on the running proxy.
+            With `auth_users`, whether the `Authorization` header carrying the account
+            reaches the backend. Off removes it. No effect on a list without accounts.
         items:
           type: array
           description: >-
-            The rules. A list with no items is not rendered into the host config at all;
-            a list with items always ends in an implicit `deny all`.
+            The rules. A list with neither items nor accounts is not rendered into the
+            host config at all; a list with items always ends in an implicit `deny all`.
           items:
             $ref: '#/components/schemas/AccessListItem'
+        auth_users:
+          type: array
+          description: >-
+            Basic auth accounts (#387). Hosts using the list ask for one of them. The
+            password hash is never returned. A host with an auth provider (ForwardAuth)
+            cannot use a list with accounts, and the GeoIP or cloud provider challenge
+            of a host using one blocks instead of challenging.
+          items:
+            type: object
+            properties:
+              id:
+                type: string
+                format: uuid
+              username:
+                type: string
         login_bypass_hosts:
           type: object
           description: |
@@ -13744,6 +13893,11 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/CreateAccessListItem'
+        auth_users:
+          type: array
+          maxItems: 200
+          items:
+            $ref: '#/components/schemas/AccessListAuthUserInput'
     ChallengeConfig:
       type: object
       description: |
@@ -13930,6 +14084,12 @@ components:
           description: >-
             Ships as `log` so an operator can watch what would be banned before
             anything is.
+        ignore_private_ips:
+          type: boolean
+          default: false
+          description: >-
+            When true, no fail2ban jail, per-host or global, bans a private
+            (10/8, 172.16/12, 192.168/16, fc00::/7) or link-local address.
         created_at:
           type: string
           format: date-time
@@ -13957,6 +14117,8 @@ components:
         action:
           type: string
           enum: [block, log, notify]
+        ignore_private_ips:
+          type: boolean
 
     UpdateExploitRule:
       type: object
@@ -16938,7 +17100,9 @@ components:
       type: object
       description: >-
         Partial update. Supplying `items` replaces the entire rule set; omitting it
-        leaves the existing rules untouched.
+        leaves the existing rules untouched. `auth_users` works the same way; an
+        account sent without a password keeps its stored one. Adding accounts to a
+        list a host with an auth provider uses is refused with 409.
       properties:
         name:
           type: string
@@ -16952,6 +17116,47 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/CreateAccessListItem'
+        auth_users:
+          type: array
+          maxItems: 200
+          items:
+            $ref: '#/components/schemas/AccessListAuthUserInput'
+    CustomErrorPages:
+      type: object
+      properties:
+        statuses:
+          type: array
+          items:
+            type: integer
+        pages:
+          type: array
+          items:
+            type: object
+            properties:
+              status_code:
+                type: integer
+              html:
+                type: string
+              updated_at:
+                type: string
+                format: date-time
+    AccessListAuthUserInput:
+      type: object
+      required: [username]
+      properties:
+        username:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: No colon, space or control character.
+        password:
+          type: string
+          minLength: 8
+          maxLength: 128
+          writeOnly: true
+          description: >-
+            Required for a new account. Empty or absent on an update keeps the stored
+            password of the account with this username.
     AccessListDNSConfirm:
       type: object
       description: The body of every dns-confirm route, an access list's and the exception lists'.
@@ -17350,7 +17555,7 @@ components:
           format: uuid
         log_type:
           type: string
-          enum: [access, error, modsec]
+          enum: [access, error, modsec, stream]
         timestamp:
           type: string
           format: date-time
@@ -17399,6 +17604,9 @@ components:
           type: string
         http_x_forwarded_for:
           type: string
+        server_port:
+          type: integer
+          description: Port the request arrived on (nginx $server_port). Absent on rows logged before it was recorded.
         severity:
           type: string
           enum: [debug, info, notice, warn, error, crit, alert, emerg]
@@ -17476,6 +17684,32 @@ components:
           description: >-
             Opaque keyset token for the next page. Present only for the default
             created_at sort; pass it back as the `cursor` query parameter.
+        as_of:
+          type: string
+          format: date-time
+          description: >-
+            Present for `sort_by=timestamp`: the moment the pages are pinned to.
+            Pass it back as the `as_of` query parameter for the next pages.
+    LogDetail:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        request_protocol:
+          type: string
+        http_referer:
+          type: string
+        geo_city:
+          type: string
+        geo_asn:
+          type: string
+        rule_severity:
+          type: string
+        attack_type:
+          type: string
+        server_port:
+          type: integer
     CreateLog:
       type: object
       description: >-
@@ -17486,7 +17720,7 @@ components:
       properties:
         log_type:
           type: string
-          enum: [access, error, modsec]
+          enum: [access, error, modsec, stream]
         timestamp:
           type: string
           format: date-time
@@ -17542,6 +17776,10 @@ components:
           type: string
         http_x_forwarded_for:
           type: string
+        server_port:
+          type: integer
+          minimum: 1
+          maximum: 65535
         severity:
           type: string
           enum: [debug, info, notice, warn, error, crit, alert, emerg]
@@ -17678,6 +17916,10 @@ components:
         enabled:
           type: boolean
           description: Whether the proxy host is enabled
+        proxy_type:
+          type: string
+          enum: [http, stream]
+          description: A stream host's sessions (#392) are matched by skip_all and skip_statuses only
         skip_all:
           type: boolean
           description: No line of the host is stored, except the ones NPG blocked
@@ -17853,7 +18095,7 @@ components:
           description: Derived from the filename prefix — access or error
         is_active:
           type: boolean
-          description: access_raw.log or error_raw.log, which nginx is writing; cannot be deleted
+          description: access_raw.log, error_raw.log or stream_raw.log, which nginx is writing; cannot be deleted
         location:
           type: string
           enum: [local, archive]
@@ -17909,7 +18151,7 @@ components:
         live_bytes:
           type: integer
           format: int64
-          description: access_raw.log and error_raw.log now
+          description: access_raw.log, error_raw.log and stream_raw.log now
         pending_bytes:
           type: integer
           format: int64
@@ -19629,7 +19871,7 @@ components:
           type: string
           format: uuid
           description: |
-            Only providers of type `cloudflare`, `duckdns` or `dynu` have a DDNS updater; the
+            Only providers of type `cloudflare`, `duckdns`, `dynu` or `infomaniak` have a DDNS updater; the
             type is not checked here, a mismatch surfaces as a sync error on the record.
         proxied:
           type: boolean
@@ -19680,7 +19922,7 @@ components:
           format: uuid
           description: |
             Validated once before any host is touched — the provider must exist and be of type
-            `cloudflare`, `duckdns` or `dynu`.
+            `cloudflare`, `duckdns`, `dynu` or `infomaniak`.
     DDNSSyncResponse:
       type: object
       description: |

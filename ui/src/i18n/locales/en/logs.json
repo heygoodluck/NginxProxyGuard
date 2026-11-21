@@ -99,6 +99,7 @@
     "allStatuses": "All Statuses",
     "searchWaf": "Search rule ID, message, URI...",
     "searchError": "Search Error logs...",
+    "searchStream": "Search host, IP...",
     "noLimit": "No limit",
     "placeholders": {
       "ipExample": "Type IP and press Enter or Space",
@@ -185,7 +186,10 @@
       "ruleMessage": "Rule Message",
       "severity": "Severity",
       "block": "Block",
-      "error": "Error Message"
+      "error": "Error Message",
+      "protocol": "Protocol",
+      "sent": "Sent",
+      "duration": "Duration"
     },
     "upstreamDirect": "direct",
     "upstreamRetry": "{{count}} retry",
@@ -200,6 +204,7 @@
     "noLogs": "No logs found",
     "noWafEvents": "No WAF events found",
     "noErrors": "No errors found",
+    "noStream": "No stream connections found",
     "loading": "Loading logs...",
     "logType": {
       "pass": "pass (excluded)",
@@ -222,6 +227,8 @@
     "title": "Log Details",
     "timestamp": "Timestamp",
     "clientIP": "Client IP",
+    "host": "Host",
+    "port": "Port",
     "geoLocation": "GeoIP Location",
     "country": "Country",
     "city": "City",
@@ -236,6 +243,16 @@
     "responseSize": "Response Size",
     "requestTime": "Request Time",
     "upstream": "Upstream Server",
+    "sentBytes": "Bytes Sent",
+    "duration": "Duration",
+    "streamStatus": {
+      "200": "Session completed",
+      "400": "Bad client data (e.g. PROXY protocol header)",
+      "403": "Refused by access rules or an IP ban",
+      "500": "nginx internal error",
+      "502": "Could not reach the backend",
+      "503": "Unavailable (e.g. connection limit)"
+    },
     "upstreamFinal": "Final responder",
     "upstreamPath": "Retry path",
     "upstreamRetryCount": "{{count}} retry",
@@ -748,6 +765,9 @@
     "skipAllLabel": "Don't store this host's access logs",
     "statuses": "Status codes",
     "statusesHelp": "Codes or classes, comma-separated: 207, 3xx",
+    "streamStatusesHelp": "The stream session's status (200 OK, 502 backend unreachable, ...). To leave out every session, tick the box above.",
+    "skipAllLabelStream": "Don't store this host's sessions",
+    "streamHost": "Stream",
     "methods": "Methods",
     "methodsHelp": "Comma-separated: PROPFIND, OPTIONS",
     "paths": "Paths starting with",
